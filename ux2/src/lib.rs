@@ -52,9 +52,9 @@
 //!
 //! Why didn't I just post a PR on uX?
 //! 1. Review: The current PRs don't seem to be getting reviewed, I wasn't really confident a PR
-//! which completely changes the entire library would be merged. 2. Control: If the maintainer/s of
-//! uX are inactive there is nothing I can do, I cannot get PRs merged or fix issue, if I have
-//! control I can do this.
+//!    which completely changes the entire library would be merged.
+//! 2. Control: If the maintainer/s of uX are inactive there is nothing I can do, I cannot get PRs
+//!    merged or fix issue, if I have control I can do this.
 //!
 //! ## Features
 //!
@@ -96,21 +96,21 @@ impl core::fmt::Display for ParseIntError {
 #[cfg(feature = "std")]
 impl std::error::Error for ParseIntError {}
 
-/// https://doc.rust-lang.org/std/primitive.array.html#method.split_array_mut
+/// <https://doc.rust-lang.org/std/primitive.array.html#method.split_array_mut>
 fn array_split_array_mut<T, const N: usize, const M: usize>(
     array: &mut [T; N],
 ) -> (&mut [T; M], &mut [T]) {
     slice_split_array_mut::<_, M>(&mut array[..])
 }
 
-/// https://doc.rust-lang.org/std/primitive.array.html#method.rsplit_array_mut
+/// <https://doc.rust-lang.org/std/primitive.array.html#method.rsplit_array_mut>
 fn array_rsplit_array_mut<T, const N: usize, const M: usize>(
     array: &mut [T; N],
 ) -> (&mut [T], &mut [T; M]) {
     slice_rsplit_array_mut::<_, M>(&mut array[..])
 }
 
-/// https://doc.rust-lang.org/std/primitive.slice.html#method.rsplit_array_mut
+/// <https://doc.rust-lang.org/std/primitive.slice.html#method.rsplit_array_mut>
 fn slice_rsplit_array_mut<T, const N: usize>(slice: &mut [T]) -> (&mut [T], &mut [T; N]) {
     assert!(N <= slice.len());
     let (a, b) = slice.split_at_mut(slice.len() - N);
@@ -118,7 +118,7 @@ fn slice_rsplit_array_mut<T, const N: usize>(slice: &mut [T]) -> (&mut [T], &mut
     unsafe { (a, &mut *(b.as_mut_ptr() as *mut [T; N])) }
 }
 
-/// https://doc.rust-lang.org/std/primitive.slice.html#method.split_array_mut
+/// <https://doc.rust-lang.org/std/primitive.slice.html#method.split_array_mut>
 fn slice_split_array_mut<T, const N: usize>(slice: &mut [T]) -> (&mut [T; N], &mut [T]) {
     let (a, b) = slice.split_at_mut(N);
     // SAFETY: a points to [T; N]? Yes it's [T] of length N (checked by split_at_mut)

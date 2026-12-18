@@ -2,6 +2,7 @@
 name = "ux2"
 version = "0.8.5"
 edition = "2021"
+rust-version.workspace = true
 description = "Non-standard integer types like `u7`, `u9`, `u10`, `u63`, `i7`, `i9` etc."
 license = "Apache-2.0"
 
@@ -18,6 +19,10 @@ default = ["8", "std"]
 16 = ["8"]
 8 = []
 std = []
+
+# serde is used by the derives ux2-macros generates, which cargo-machete can't see.
+[package.metadata.cargo-machete]
+ignored = ["serde"]
 
 [dependencies]
 serde = { version = "1.0.208", features = ["derive"], optional = true }
