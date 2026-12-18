@@ -52,7 +52,7 @@ pub fn criterion_benchmark(c: &mut Criterion) {
         let rhs = ux2::i31::from(rng.gen_range(0..i32::MAX / 4)).unwrap();
         b.iter(|| lhs + rhs)
     });
-    #[cfg(any(feature = "64"))]
+    #[cfg(feature = "64")]
     group.bench_with_input(BenchmarkId::new("ux2", 64), &(), |b, _| {
         let lhs = ux2::i63::try_from(rng.gen_range(0..i64::MAX / 4)).unwrap();
         let rhs = ux2::i63::try_from(rng.gen_range(0..i64::MAX / 4)).unwrap();
