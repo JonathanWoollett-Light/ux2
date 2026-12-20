@@ -29,6 +29,8 @@ The `8`, `16`, `32`, `64` and `128` features enable support up to the types of `
 
 The compile times increase exponentially, 3s, 7s, 30s, 3m and 46m respectively.
 
+uX2 is `no_std` and needs only `core`. The `std` feature does nothing and is kept so that crates enabling it still build.
+
 <details>
   <summary>Click here for more details</summary>
 

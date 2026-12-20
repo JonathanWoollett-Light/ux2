@@ -12,12 +12,14 @@ readme = "../README.md"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [features]
-default = ["8", "std"]
+default = ["8"]
 128 = ["64"]
 64 = ["32"]
 32 = ["16"]
 16 = ["8"]
 8 = []
+# Does nothing: ux2 is always `no_std`, and implements `core::error::Error`
+# (Rust 1.81). Kept so that dependents enabling it still build.
 std = []
 
 # serde is used by the derives ux2-macros generates, which cargo-machete can't see.
@@ -25,7 +27,8 @@ std = []
 ignored = ["serde"]
 
 [dependencies]
-serde = { version = "1.0.208", features = ["derive"], optional = true }
+# Without its default std feature, so ux2 with serde stays no_std.
+serde = { version = "1.0.208", default-features = false, features = ["derive"], optional = true }
 ux2-macros =  { path = "../ux2-macros", version = "0.9.1" }
 
 [dev-dependencies]
