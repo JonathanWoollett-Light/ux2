@@ -29,8 +29,8 @@ serde = { version = "1.0.208", features = ["derive"], optional = true }
 ux2-macros =  { path = "../ux2-macros", version = "0.9.1" }
 
 [dev-dependencies]
-criterion = "0.5.1"
-rand = "0.8.5"
+criterion = "0.8.2"
+rand = "0.10.5"
 
 [[bench]]
 name = "benchmark"
