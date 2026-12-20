@@ -1,13 +1,25 @@
+use std::hint::black_box;
+
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 
-/// A random integer in `0..T::MAX / 4`, so adding two of them can't overflow.
+/// Benchmarks adding two primitives (`$core`) and two ux2 integers a bit narrower (`$ux2`).
 ///
-/// `rand::random` is the same function in rand 0.8 through 0.10, unlike
-/// `thread_rng`, `rng` and `gen_range`, which were renamed between them.
-macro_rules! quarter {
-    ($t:ty) => {
-        rand::random::<$t>().rem_euclid(<$t>::MAX / 4)
-    };
+/// The operands are random numbers in `0..$core::MAX / 4`, so adding them can't overflow.
+/// `rand::random` is the same function in rand 0.8 through 0.10, unlike `thread_rng`, `rng`
+/// and `gen_range`, which were renamed between them.
+macro_rules! bench_add {
+    ($group:ident, $bits:literal, $core:ty, $ux2:ty) => {{
+        let operand = || rand::random::<$core>().rem_euclid(<$core>::MAX / 4);
+        $group.bench_function(BenchmarkId::new("core", $bits), |b| {
+            let (lhs, rhs) = (operand(), operand());
+            b.iter(|| black_box(lhs) + black_box(rhs))
+        });
+        $group.bench_function(BenchmarkId::new("ux2", $bits), |b| {
+            let lhs = <$ux2>::try_from(operand()).unwrap();
+            let rhs = <$ux2>::try_from(operand()).unwrap();
+            b.iter(|| black_box(lhs) + black_box(rhs))
+        });
+    }};
 }
 
 pub fn criterion_benchmark(c: &mut Criterion) {
@@ -18,54 +30,13 @@ pub fn criterion_benchmark(c: &mut Criterion) {
     group.measurement_time(std::time::Duration::from_millis(1000));
 
     #[cfg(feature = "8")]
-    group.bench_with_input(BenchmarkId::new("core", 8), &(), |b, _| {
-        let lhs = quarter!(i8);
-        let rhs = quarter!(i8);
-        b.iter(|| lhs + rhs)
-    });
+    bench_add!(group, 8, i8, ux2::i7);
     #[cfg(feature = "16")]
-    group.bench_with_input(BenchmarkId::new("core", 16), &(), |b, _| {
-        let lhs = quarter!(i16);
-        let rhs = quarter!(i16);
-        b.iter(|| lhs + rhs)
-    });
+    bench_add!(group, 16, i16, ux2::i15);
     #[cfg(feature = "32")]
-    group.bench_with_input(BenchmarkId::new("core", 32), &(), |b, _| {
-        let lhs = quarter!(i32);
-        let rhs = quarter!(i32);
-        b.iter(|| lhs + rhs)
-    });
+    bench_add!(group, 32, i32, ux2::i31);
     #[cfg(feature = "64")]
-    group.bench_with_input(BenchmarkId::new("core", 64), &(), |b, _| {
-        let lhs = quarter!(i64);
-        let rhs = quarter!(i64);
-        b.iter(|| lhs + rhs)
-    });
-
-    #[cfg(feature = "8")]
-    group.bench_with_input(BenchmarkId::new("ux2", 8), &(), |b, _| {
-        let lhs = ux2::i7::try_from(quarter!(i8)).unwrap();
-        let rhs = ux2::i7::try_from(quarter!(i8)).unwrap();
-        b.iter(|| lhs + rhs)
-    });
-    #[cfg(feature = "16")]
-    group.bench_with_input(BenchmarkId::new("ux2", 16), &(), |b, _| {
-        let lhs = ux2::i15::from(quarter!(i16)).unwrap();
-        let rhs = ux2::i15::from(quarter!(i16)).unwrap();
-        b.iter(|| lhs + rhs)
-    });
-    #[cfg(feature = "32")]
-    group.bench_with_input(BenchmarkId::new("ux2", 32), &(), |b, _| {
-        let lhs = ux2::i31::from(quarter!(i32)).unwrap();
-        let rhs = ux2::i31::from(quarter!(i32)).unwrap();
-        b.iter(|| lhs + rhs)
-    });
-    #[cfg(feature = "64")]
-    group.bench_with_input(BenchmarkId::new("ux2", 64), &(), |b, _| {
-        let lhs = ux2::i63::try_from(quarter!(i64)).unwrap();
-        let rhs = ux2::i63::try_from(quarter!(i64)).unwrap();
-        b.iter(|| lhs + rhs)
-    });
+    bench_add!(group, 64, i64, ux2::i63);
 }
 
 criterion_group!(benches, criterion_benchmark);
