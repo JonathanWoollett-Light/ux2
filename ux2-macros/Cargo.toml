@@ -1,6 +1,6 @@
 [package]
 name = "ux2-macros"
-version = "0.9.0"
+version = "0.9.1"
 edition = "2021"
 rust-version.workspace = true
 description = "Macro backend for ux2"
