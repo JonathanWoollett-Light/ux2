@@ -187,6 +187,28 @@ jobs:
   # exclude in Cargo.toml), or only in docs, ci, test or style commits (see
   # release_commits in release-plz.toml).
   #
+  # As docs.rs builds the docs: with nightly, its rustdoc-args from Cargo.toml
+  # (--cfg docsrs) and the default features. Nightly can remove what stable
+  # never had, as it did doc_auto_cfg in 1.92, which failed ux2 0.8.4 to 0.8.7
+  # on docs.rs; this finds that before a release does.
+  docs-rs:
+    name: docs.rs build (nightly)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install nightly Rust
+        run: rustup toolchain install nightly --profile minimal --no-self-update
+
+      - name: cargo doc
+        run: cargo doc --no-deps --locked --package ux2
+        env:
+          RUSTUP_TOOLCHAIN: nightly
+          RUSTDOCFLAGS: --cfg docsrs --deny warnings
+
   # Here rather than in a workflow of their own: that would need a
   # workflow_run trigger to run after this one, which crates.io's trusted
   # publishing refuses.
@@ -195,6 +217,7 @@ jobs:
     needs:
       - ci
       - msrv
+      - docs-rs
       - dependencies
       - workflows
       - markdown
