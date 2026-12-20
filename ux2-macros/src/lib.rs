@@ -117,6 +117,7 @@ impl Int {
         };
         let to_bytes_doc = format!(" Bits beyond `BITS` are {extra_bits}.");
         let serde_inner = self.inner().primitive().to_string();
+        let unsigned_inner = Self::new(self.inner().bits, false).primitive();
 
         let checked = [
             ("checked_add", "addition. Computes `self + rhs`, returning `None` if overflow occurred."),
@@ -157,18 +158,20 @@ impl Int {
             }
         });
 
+        // The radix formats show a signed value's `BITS`-bit two's complement, as they do the
+        // primitives' (`-1i8` is `ff`, so `-1` as an `i7` is `7f`).
         let formatting = [
-            quote!(Display),
-            quote!(Binary),
-            quote!(LowerHex),
-            quote!(UpperHex),
-            quote!(Octal),
+            (quote!(Display), quote!(self.0)),
+            (quote!(Binary), quote!(self.bits())),
+            (quote!(LowerHex), quote!(self.bits())),
+            (quote!(UpperHex), quote!(self.bits())),
+            (quote!(Octal), quote!(self.bits())),
         ]
-        .map(|fmt| {
+        .map(|(fmt, value)| {
             quote! {
                 impl core::fmt::#fmt for #ty {
                     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                        core::fmt::#fmt::fmt(&self.0, f)
+                        core::fmt::#fmt::fmt(&#value, f)
                     }
                 }
             }
@@ -351,6 +354,11 @@ impl Int {
                     Self((self.0 << #shift) >> #shift)
                 }
 
+                /// The `BITS` bits of `self`, the bits above them zero.
+                const fn bits(self) -> #unsigned_inner {
+                    (self.0 as #unsigned_inner) & (<#unsigned_inner>::MAX >> #shift)
+                }
+
                 #abs
 
                 /// Create an integer value from its representation as a byte array in big
@@ -434,10 +442,17 @@ impl Int {
                 }
 
                 /// Raises self to the power of `exp`, using exponentiation by squaring.
+                ///
+                /// # Panics
+                ///
+                /// On overflow, in debug. In release it wraps.
+                #[track_caller]
                 pub fn pow(self, exp: core::primitive::u32) -> Self {
-                    let x = self.0.pow(exp);
-                    debug_assert!(Self::in_range(x).is_some(), "attempt to multiply with overflow");
-                    Self(x)
+                    debug_assert!(
+                        matches!(self.0.checked_pow(exp).map(Self::in_range), Some(Some(_))),
+                        "attempt to multiply with overflow"
+                    );
+                    Self(self.0.wrapping_pow(exp)).mask()
                 }
 
                 #(#checked)*
@@ -462,12 +477,15 @@ impl Int {
                 }
             }
 
+            // As the primitives' `/`, panicking on overflow (`MIN / -1`) even in release.
             impl core::ops::Div for #ty {
                 type Output = Self;
+                #[track_caller]
                 fn div(self, rhs: Self) -> Self {
-                    let x = self.0 / rhs.0;
-                    debug_assert!(Self::in_range(x).is_some(), "attempt to divide with overflow");
-                    Self(x)
+                    match Self::in_range(self.0 / rhs.0) {
+                        Some(x) => x,
+                        None => panic!("attempt to divide with overflow"),
+                    }
                 }
             }
 
