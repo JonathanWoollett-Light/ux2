@@ -565,6 +565,7 @@ dependencies = [
  "criterion",
  "rand",
  "serde",
+ "serde_json",
  "ux2-macros",
 ]
 

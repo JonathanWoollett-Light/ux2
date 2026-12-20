@@ -34,6 +34,7 @@ ux2-macros =  { path = "../ux2-macros", version = "0.9.1" }
 [dev-dependencies]
 criterion = "0.8.2"
 rand = "0.10.5"
+serde_json = "1.0.157"
 
 [[bench]]
 name = "benchmark"
