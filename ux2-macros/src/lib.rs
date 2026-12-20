@@ -77,33 +77,6 @@ pub fn generate_types(item: proc_macro::TokenStream) -> proc_macro::TokenStream 
             let out_ident = format_ident!("u{out_size}");
 
             quote! {
-                impl core::ops::Add<&#rhs_ident> for &#unsigned_ident {
-                    type Output = #out_ident;
-                    fn add(self, rhs: &#rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(*self).0;
-                        let y = <#out_ident>::from(*rhs).0;
-                        x += y;
-                        #out_ident(x)
-                    }
-                }
-                impl core::ops::Add<&#rhs_ident> for #unsigned_ident {
-                    type Output = #out_ident;
-                    fn add(self, rhs: &#rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(self).0;
-                        let y = <#out_ident>::from(*rhs).0;
-                        x += y;
-                        #out_ident(x)
-                    }
-                }
-                impl<'a> core::ops::Add<#rhs_ident> for &'a #unsigned_ident {
-                    type Output = #out_ident;
-                    fn add(self, rhs: #rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(*self).0;
-                        let y = <#out_ident>::from(rhs).0;
-                        x += y;
-                        #out_ident(x)
-                    }
-                }
                 impl core::ops::Add<#rhs_ident> for #unsigned_ident {
                     type Output = #out_ident;
                     fn add(self, rhs: #rhs_ident) -> Self::Output {
@@ -122,33 +95,6 @@ pub fn generate_types(item: proc_macro::TokenStream) -> proc_macro::TokenStream 
             let out_ident = format_ident!("u{out_size}");
 
             quote! {
-                impl core::ops::Mul<&#rhs_ident> for &#unsigned_ident {
-                    type Output = #out_ident;
-                    fn mul(self, rhs: &#rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(*self).0;
-                        let y = <#out_ident>::from(*rhs).0;
-                        let z = x*y;
-                        #out_ident(z)
-                    }
-                }
-                impl core::ops::Mul<&#rhs_ident> for #unsigned_ident {
-                    type Output = #out_ident;
-                    fn mul(self, rhs: &#rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(self).0;
-                        let y = <#out_ident>::from(*rhs).0;
-                        let z = x*y;
-                        #out_ident(z)
-                    }
-                }
-                impl<'a> core::ops::Mul<#rhs_ident> for &'a #unsigned_ident {
-                    type Output = #out_ident;
-                    fn mul(self, rhs: #rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(*self).0;
-                        let y = <#out_ident>::from(rhs).0;
-                        let z = x*y;
-                        #out_ident(z)
-                    }
-                }
                 impl core::ops::Mul<#rhs_ident> for #unsigned_ident {
                     type Output = #out_ident;
                     fn mul(self, rhs: #rhs_ident) -> Self::Output {
@@ -167,33 +113,6 @@ pub fn generate_types(item: proc_macro::TokenStream) -> proc_macro::TokenStream 
             let out_ident = format_ident!("i{out_size}");
 
             quote! {
-                impl core::ops::Sub<&#rhs_ident> for &#unsigned_ident {
-                    type Output = #out_ident;
-                    fn sub(self, rhs: &#rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(*self).0;
-                        let y = <#out_ident>::from(*rhs).0;
-                        x -= y;
-                        #out_ident(x)
-                    }
-                }
-                impl core::ops::Sub<&#rhs_ident> for #unsigned_ident {
-                    type Output = #out_ident;
-                    fn sub(self, rhs: &#rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(self).0;
-                        let y = <#out_ident>::from(*rhs).0;
-                        x -= y;
-                        #out_ident(x)
-                    }
-                }
-                impl<'a> core::ops::Sub<#rhs_ident> for &'a #unsigned_ident {
-                    type Output = #out_ident;
-                    fn sub(self, rhs: #rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(*self).0;
-                        let y = <#out_ident>::from(rhs).0;
-                        x -= y;
-                        #out_ident(x)
-                    }
-                }
                 impl core::ops::Sub<#rhs_ident> for #unsigned_ident {
                     type Output = #out_ident;
                     fn sub(self, rhs: #rhs_ident) -> Self::Output {
@@ -213,30 +132,6 @@ pub fn generate_types(item: proc_macro::TokenStream) -> proc_macro::TokenStream 
             let max_ident = core::cmp::max(size,s);
             let max_ident = format_ident!("u{max_ident}");
             quote! {
-                impl core::ops::Rem<&#rhs_ident> for &#unsigned_ident {
-                    type Output = #out_ident;
-                    fn rem(self, rhs: &#rhs_ident) -> Self::Output {
-                        let x = <#max_ident>::from(*self).0;
-                        let y = <#max_ident>::from(*rhs).0;
-                        #out_ident::try_from(x % y).unwrap()
-                    }
-                }
-                impl core::ops::Rem<&#rhs_ident> for #unsigned_ident {
-                    type Output = #out_ident;
-                    fn rem(self, rhs: &#rhs_ident) -> Self::Output {
-                        let x = <#max_ident>::from(self).0;
-                        let y = <#max_ident>::from(*rhs).0;
-                        #out_ident::try_from(x % y).unwrap()
-                    }
-                }
-                impl<'a> core::ops::Rem<#rhs_ident> for &'a #unsigned_ident {
-                    type Output = #out_ident;
-                    fn rem(self, rhs: #rhs_ident) -> Self::Output {
-                        let x = <#max_ident>::from(*self).0;
-                        let y = <#max_ident>::from(rhs).0;
-                        #out_ident::try_from(x % y).unwrap()
-                    }
-                }
                 impl core::ops::Rem<#rhs_ident> for #unsigned_ident {
                     type Output = #out_ident;
                     fn rem(self, rhs: #rhs_ident) -> Self::Output {
@@ -305,33 +200,6 @@ pub fn generate_types(item: proc_macro::TokenStream) -> proc_macro::TokenStream 
             let signed_ident_plus_one = format_ident!("i{output_size}");
 
             quote! {
-                impl core::ops::Add<&#signed_rhs> for &#signed_ident {
-                    type Output = #signed_ident_plus_one;
-                    fn add(self, rhs: &#signed_rhs) -> Self::Output {
-                        let mut x = <#signed_ident_plus_one>::from(*self).0;
-                        let y = <#signed_ident_plus_one>::from(*rhs).0;
-                        x += y;
-                        #signed_ident_plus_one(x)
-                    }
-                }
-                impl core::ops::Add<&#signed_rhs> for #signed_ident {
-                    type Output = #signed_ident_plus_one;
-                    fn add(self, rhs: &#signed_rhs) -> Self::Output {
-                        let mut x = <#signed_ident_plus_one>::from(self).0;
-                        let y = <#signed_ident_plus_one>::from(*rhs).0;
-                        x += y;
-                        #signed_ident_plus_one(x)
-                    }
-                }
-                impl<'a> core::ops::Add<#signed_rhs> for &'a #signed_ident {
-                    type Output = #signed_ident_plus_one;
-                    fn add(self, rhs: #signed_rhs) -> Self::Output {
-                        let mut x = <#signed_ident_plus_one>::from(*self).0;
-                        let y = <#signed_ident_plus_one>::from(rhs).0;
-                        x += y;
-                        #signed_ident_plus_one(x)
-                    }
-                }
                 impl core::ops::Add<#signed_rhs> for #signed_ident {
                     type Output = #signed_ident_plus_one;
                     fn add(self, rhs: #signed_rhs) -> Self::Output {
@@ -350,33 +218,6 @@ pub fn generate_types(item: proc_macro::TokenStream) -> proc_macro::TokenStream 
             let out_ident = format_ident!("i{out}");
 
             quote! {
-                impl core::ops::Mul<&#rhs_ident> for &#signed_ident {
-                    type Output = #out_ident;
-                    fn mul(self, rhs: &#rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(*self).0;
-                        let y = <#out_ident>::from(*rhs).0;
-                        let z = x*y;
-                        #out_ident(z)
-                    }
-                }
-                impl core::ops::Mul<&#rhs_ident> for #signed_ident {
-                    type Output = #out_ident;
-                    fn mul(self, rhs: &#rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(self).0;
-                        let y = <#out_ident>::from(*rhs).0;
-                        let z = x*y;
-                        #out_ident(z)
-                    }
-                }
-                impl<'a> core::ops::Mul<#rhs_ident> for &'a #signed_ident {
-                    type Output = #out_ident;
-                    fn mul(self, rhs: #rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(*self).0;
-                        let y = <#out_ident>::from(rhs).0;
-                        let z = x*y;
-                        #out_ident(z)
-                    }
-                }
                 impl core::ops::Mul<#rhs_ident> for #signed_ident {
                     type Output = #out_ident;
                     fn mul(self, rhs: #rhs_ident) -> Self::Output {
@@ -395,33 +236,6 @@ pub fn generate_types(item: proc_macro::TokenStream) -> proc_macro::TokenStream 
             let signed_ident_plus_one = format_ident!("i{output_size}");
 
             quote! {
-                impl core::ops::Sub<&#signed_rhs> for &#signed_ident {
-                    type Output = #signed_ident_plus_one;
-                    fn sub(self, rhs: &#signed_rhs) -> Self::Output {
-                        let mut x = <#signed_ident_plus_one>::from(*self).0;
-                        let y = <#signed_ident_plus_one>::from(*rhs).0;
-                        x -= y;
-                        #signed_ident_plus_one(x)
-                    }
-                }
-                impl core::ops::Sub<&#signed_rhs> for #signed_ident {
-                    type Output = #signed_ident_plus_one;
-                    fn sub(self, rhs: &#signed_rhs) -> Self::Output {
-                        let mut x = <#signed_ident_plus_one>::from(self).0;
-                        let y = <#signed_ident_plus_one>::from(*rhs).0;
-                        x -= y;
-                        #signed_ident_plus_one(x)
-                    }
-                }
-                impl<'a> core::ops::Sub<#signed_rhs> for &'a #signed_ident {
-                    type Output = #signed_ident_plus_one;
-                    fn sub(self, rhs: #signed_rhs) -> Self::Output {
-                        let mut x = <#signed_ident_plus_one>::from(*self).0;
-                        let y = <#signed_ident_plus_one>::from(rhs).0;
-                        x -= y;
-                        #signed_ident_plus_one(x)
-                    }
-                }
                 impl core::ops::Sub<#signed_rhs> for #signed_ident {
                     type Output = #signed_ident_plus_one;
                     fn sub(self, rhs: #signed_rhs) -> Self::Output {
@@ -441,30 +255,6 @@ pub fn generate_types(item: proc_macro::TokenStream) -> proc_macro::TokenStream 
             let max_ident = core::cmp::max(size,s);
             let max_ident = format_ident!("i{max_ident}");
             quote! {
-                impl core::ops::Rem<&#rhs_ident> for &#signed_ident {
-                    type Output = #out_ident;
-                    fn rem(self, rhs: &#rhs_ident) -> Self::Output {
-                        let x = <#max_ident>::from(*self).0;
-                        let y = <#max_ident>::from(*rhs).0;
-                        #out_ident::try_from(x % y).unwrap()
-                    }
-                }
-                impl core::ops::Rem<&#rhs_ident> for #signed_ident {
-                    type Output = #out_ident;
-                    fn rem(self, rhs: &#rhs_ident) -> Self::Output {
-                        let x = <#max_ident>::from(self).0;
-                        let y = <#max_ident>::from(*rhs).0;
-                        #out_ident::try_from(x % y).unwrap()
-                    }
-                }
-                impl<'a> core::ops::Rem<#rhs_ident> for &'a #signed_ident {
-                    type Output = #out_ident;
-                    fn rem(self, rhs: #rhs_ident) -> Self::Output {
-                        let x = <#max_ident>::from(*self).0;
-                        let y = <#max_ident>::from(rhs).0;
-                        #out_ident::try_from(x % y).unwrap()
-                    }
-                }
                 impl core::ops::Rem<#rhs_ident> for #signed_ident {
                     type Output = #out_ident;
                     fn rem(self, rhs: #rhs_ident) -> Self::Output {
@@ -1016,6 +806,39 @@ pub fn generate_types(item: proc_macro::TokenStream) -> proc_macro::TokenStream 
             #unsigned_sub_ops
             #unsigned_rem_ops
 
+            impl<'a, R> core::ops::Add<R> for &'a #unsigned_ident where #unsigned_ident: core::ops::Add<R> {
+                type Output = <#unsigned_ident as core::ops::Add<R>>::Output;
+                fn add(self, rhs: R) -> Self::Output { core::ops::Add::add(*self, rhs) }
+            }
+            impl<'a, R: Copy> core::ops::Add<&'a R> for #unsigned_ident where #unsigned_ident: core::ops::Add<R> {
+                type Output = <#unsigned_ident as core::ops::Add<R>>::Output;
+                fn add(self, rhs: &'a R) -> Self::Output { core::ops::Add::add(self, *rhs) }
+            }
+            impl<'a, R> core::ops::Sub<R> for &'a #unsigned_ident where #unsigned_ident: core::ops::Sub<R> {
+                type Output = <#unsigned_ident as core::ops::Sub<R>>::Output;
+                fn sub(self, rhs: R) -> Self::Output { core::ops::Sub::sub(*self, rhs) }
+            }
+            impl<'a, R: Copy> core::ops::Sub<&'a R> for #unsigned_ident where #unsigned_ident: core::ops::Sub<R> {
+                type Output = <#unsigned_ident as core::ops::Sub<R>>::Output;
+                fn sub(self, rhs: &'a R) -> Self::Output { core::ops::Sub::sub(self, *rhs) }
+            }
+            impl<'a, R> core::ops::Mul<R> for &'a #unsigned_ident where #unsigned_ident: core::ops::Mul<R> {
+                type Output = <#unsigned_ident as core::ops::Mul<R>>::Output;
+                fn mul(self, rhs: R) -> Self::Output { core::ops::Mul::mul(*self, rhs) }
+            }
+            impl<'a, R: Copy> core::ops::Mul<&'a R> for #unsigned_ident where #unsigned_ident: core::ops::Mul<R> {
+                type Output = <#unsigned_ident as core::ops::Mul<R>>::Output;
+                fn mul(self, rhs: &'a R) -> Self::Output { core::ops::Mul::mul(self, *rhs) }
+            }
+            impl<'a, R> core::ops::Rem<R> for &'a #unsigned_ident where #unsigned_ident: core::ops::Rem<R> {
+                type Output = <#unsigned_ident as core::ops::Rem<R>>::Output;
+                fn rem(self, rhs: R) -> Self::Output { core::ops::Rem::rem(*self, rhs) }
+            }
+            impl<'a, R: Copy> core::ops::Rem<&'a R> for #unsigned_ident where #unsigned_ident: core::ops::Rem<R> {
+                type Output = <#unsigned_ident as core::ops::Rem<R>>::Output;
+                fn rem(self, rhs: &'a R) -> Self::Output { core::ops::Rem::rem(self, *rhs) }
+            }
+
             impl core::ops::Div<&#unsigned_ident> for &#unsigned_ident {
                 type Output = #unsigned_ident;
                 fn div(self, rhs: &#unsigned_ident) -> Self::Output {
@@ -1391,6 +1214,39 @@ pub fn generate_types(item: proc_macro::TokenStream) -> proc_macro::TokenStream 
             #signed_mul_ops
             #signed_sub_ops
             #signed_rem_ops
+
+            impl<'a, R> core::ops::Add<R> for &'a #signed_ident where #signed_ident: core::ops::Add<R> {
+                type Output = <#signed_ident as core::ops::Add<R>>::Output;
+                fn add(self, rhs: R) -> Self::Output { core::ops::Add::add(*self, rhs) }
+            }
+            impl<'a, R: Copy> core::ops::Add<&'a R> for #signed_ident where #signed_ident: core::ops::Add<R> {
+                type Output = <#signed_ident as core::ops::Add<R>>::Output;
+                fn add(self, rhs: &'a R) -> Self::Output { core::ops::Add::add(self, *rhs) }
+            }
+            impl<'a, R> core::ops::Sub<R> for &'a #signed_ident where #signed_ident: core::ops::Sub<R> {
+                type Output = <#signed_ident as core::ops::Sub<R>>::Output;
+                fn sub(self, rhs: R) -> Self::Output { core::ops::Sub::sub(*self, rhs) }
+            }
+            impl<'a, R: Copy> core::ops::Sub<&'a R> for #signed_ident where #signed_ident: core::ops::Sub<R> {
+                type Output = <#signed_ident as core::ops::Sub<R>>::Output;
+                fn sub(self, rhs: &'a R) -> Self::Output { core::ops::Sub::sub(self, *rhs) }
+            }
+            impl<'a, R> core::ops::Mul<R> for &'a #signed_ident where #signed_ident: core::ops::Mul<R> {
+                type Output = <#signed_ident as core::ops::Mul<R>>::Output;
+                fn mul(self, rhs: R) -> Self::Output { core::ops::Mul::mul(*self, rhs) }
+            }
+            impl<'a, R: Copy> core::ops::Mul<&'a R> for #signed_ident where #signed_ident: core::ops::Mul<R> {
+                type Output = <#signed_ident as core::ops::Mul<R>>::Output;
+                fn mul(self, rhs: &'a R) -> Self::Output { core::ops::Mul::mul(self, *rhs) }
+            }
+            impl<'a, R> core::ops::Rem<R> for &'a #signed_ident where #signed_ident: core::ops::Rem<R> {
+                type Output = <#signed_ident as core::ops::Rem<R>>::Output;
+                fn rem(self, rhs: R) -> Self::Output { core::ops::Rem::rem(*self, rhs) }
+            }
+            impl<'a, R: Copy> core::ops::Rem<&'a R> for #signed_ident where #signed_ident: core::ops::Rem<R> {
+                type Output = <#signed_ident as core::ops::Rem<R>>::Output;
+                fn rem(self, rhs: &'a R) -> Self::Output { core::ops::Rem::rem(self, *rhs) }
+            }
 
             impl core::ops::Div<&#signed_ident> for &#signed_ident {
                 type Output = #signed_ident;
