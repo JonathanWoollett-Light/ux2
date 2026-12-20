@@ -71,3 +71,36 @@ fn deserialize_rejects_out_of_range_values() {
     assert!(serde_json::from_str::<u7>("128").is_err());
     assert!(serde_json::from_str::<i7>("64").is_err());
 }
+
+#[test]
+#[should_panic(expected = "attempt to divide with overflow")]
+fn dividing_min_by_minus_one_panics_as_the_primitives_do() {
+    let _ = i7::MIN / i7::try_from(-1i8).unwrap();
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn pow_wraps_in_release() {
+    assert_eq!(
+        u3::try_from(3u8).unwrap().pow(2),
+        u3::try_from(1u8).unwrap()
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "attempt to multiply with overflow")]
+fn pow_overflow_panics_in_debug() {
+    let _ = u3::try_from(3u8).unwrap().pow(2);
+}
+
+#[test]
+fn radix_formats_show_the_types_own_width() {
+    let minus_one = i7::try_from(-1i8).unwrap();
+    assert_eq!(format!("{minus_one:b}"), "1111111");
+    assert_eq!(format!("{minus_one:x}"), "7f");
+    assert_eq!(format!("{minus_one:X}"), "7F");
+    assert_eq!(format!("{minus_one:o}"), "177");
+    assert_eq!(format!("{:x}", i8::from(-1i8)), "ff");
+    assert_eq!(format!("{minus_one}"), "-1");
+}
