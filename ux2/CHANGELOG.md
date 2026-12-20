@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.8.7](https://github.com/JonathanWoollett-Light/ux2/compare/ux2-v0.8.6...ux2-v0.8.7) - 2026-12-20
+
+### Fixed
+
+- draw the benchmark's random numbers with rand::random
+
+### Other
+
+- bump the dependencies group across 1 directory with 2 updates
+
 ## [0.8.6](https://github.com/JonathanWoollett-Light/ux2/compare/ux2-v0.8.5...ux2-v0.8.6) - 2026-12-20
 
 ### Added

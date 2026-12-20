@@ -1,6 +1,6 @@
 [package]
 name = "ux2"
-version = "0.8.6"
+version = "0.8.7"
 edition = "2021"
 rust-version.workspace = true
 description = "Non-standard integer types like `u7`, `u9`, `u10`, `u63`, `i7`, `i9` etc."
