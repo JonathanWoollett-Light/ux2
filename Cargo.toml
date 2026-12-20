@@ -4,5 +4,6 @@ resolver = "2"
 
 [workspace.package]
 # The oldest Rust that builds ux2 and ux2-macros, checked by the MSRV job in
-# ci.yml: the oldest whose Cargo reads Cargo.lock's version 4.
-rust-version = "1.78"
+# ci.yml: the oldest with `core::error::Error`, which ux2 implements without
+# `std`.
+rust-version = "1.81"

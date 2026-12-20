@@ -1,6 +1,8 @@
-#![cfg_attr(docsrs, feature(doc_auto_cfg))]
-#![cfg_attr(not(feature = "std"), no_std)]
-// https://doc.rust-lang.org/rustdoc/unstable-features.html#doc_auto_cfg-automatically-generate-doccfg
+#![cfg_attr(docsrs, feature(doc_cfg))]
+// `std` only for the unit tests: the crate itself needs nothing beyond `core`.
+#![cfg_attr(not(test), no_std)]
+// doc_cfg labels each item with the features it needs on docs.rs (it took in
+// doc_auto_cfg in Rust 1.92): https://doc.rust-lang.org/rustdoc/unstable-features.html#doc_cfg-recording-what-platforms-or-features-are-required-for-code-to-be-present
 
 //! # uX2: A better [uX](https://github.com/rust-ux/uX)
 //!
@@ -61,6 +63,9 @@
 //! `i16`/`u16`, `i32`/`u32`, `i64`/`u64` and `i128`/`u128` respectively.
 //!
 //! The compile times increase exponentially, 3s, 7s, 30s, 3m and 46m respectively.
+//!
+//! uX2 is `no_std` and needs only `core`. The `std` feature does nothing and is kept so that
+//! crates enabling it still build.
 
 #[cfg(feature = "128")]
 ux2_macros::generate_types!(128);
@@ -73,7 +78,7 @@ ux2_macros::generate_types!(16);
 #[cfg(all(feature = "8", not(feature = "16")))]
 ux2_macros::generate_types!(8);
 
-/// A mimic of [`std::num::TryFromIntError`] that can be constructed on stable.
+/// A mimic of [`core::num::TryFromIntError`] that can be constructed on stable.
 #[derive(Debug, Eq, PartialEq)]
 pub struct TryFromIntError;
 impl core::fmt::Display for TryFromIntError {
@@ -81,10 +86,9 @@ impl core::fmt::Display for TryFromIntError {
         write!(f, "Failed `TryFrom`.")
     }
 }
-#[cfg(feature = "std")]
-impl std::error::Error for TryFromIntError {}
+impl core::error::Error for TryFromIntError {}
 
-/// A mimic of [`std::num::ParseIntError`] that can be constructed on stable.
+/// A mimic of [`core::num::ParseIntError`] that can be constructed on stable.
 #[derive(Debug, Eq, PartialEq)]
 pub struct ParseIntError;
 impl core::fmt::Display for ParseIntError {
@@ -92,8 +96,7 @@ impl core::fmt::Display for ParseIntError {
         write!(f, "Failed `TryFrom`.")
     }
 }
-#[cfg(feature = "std")]
-impl std::error::Error for ParseIntError {}
+impl core::error::Error for ParseIntError {}
 
 /// <https://doc.rust-lang.org/std/primitive.array.html#method.split_array_mut>
 fn array_split_array_mut<T, const N: usize, const M: usize>(
