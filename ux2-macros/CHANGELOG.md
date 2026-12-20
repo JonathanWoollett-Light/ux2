@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.9.1](https://github.com/JonathanWoollett-Light/ux2/compare/ux2-macros-v0.9.0...ux2-macros-v0.9.1) - 2026-12-20
+
+### Added
+
+- Add no_std support
+- Add Default impl
+
+### Other
+
+- check, release and update dependencies as cargo-maintained does
+- *(deps)* bump proc-macro2 from 1.0.84 to 1.0.86
+- *(deps)* bump proc-macro2 from 1.0.79 to 1.0.84
+- *(deps)* bump quote from 1.0.33 to 1.0.35
+
 ## [0.9.0](https://github.com/JonathanWoollett-Light/ux2/compare/ux2-macros-v0.8.0...ux2-macros-v0.9.0) (2023-08-30)
 
 

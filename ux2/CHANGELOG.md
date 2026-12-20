@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.8.6](https://github.com/JonathanWoollett-Light/ux2/compare/ux2-v0.8.5...ux2-v0.8.6) - 2026-12-20
+
+### Added
+
+- Add no_std support
+
+### Other
+
+- add CI and MSRV shields to the README and fix its markdownlint issues
+- drop an any() around a single cfg condition
+- fix the list and bare links that rustdoc and clippy deny
+- check, release and update dependencies as cargo-maintained does
+- *(deps)* bump serde from 1.0.203 to 1.0.208
+- *(deps)* bump serde from 1.0.199 to 1.0.203
+- *(deps)* bump serde from 1.0.197 to 1.0.199
+- *(deps)* bump serde from 1.0.193 to 1.0.197
+- *(deps)* bump serde from 1.0.188 to 1.0.193
+
 ## [0.8.3](https://github.com/JonathanWoollett-Light/ux2/compare/ux2-v0.8.2...ux2-v0.8.3) (2023-08-30)
 
 
