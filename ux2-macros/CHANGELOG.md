@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.10.0](https://github.com/JonathanWoollett-Light/ux2/compare/ux2-macros-v0.9.1...ux2-macros-v0.10.0) - 2026-12-20
+
+### Fixed
+
+- [**breaking**] rewrite ux2-macros around one description of an integer type
+
+### Other
+
+- implement arithmetic on references with blanket impls
+
 ## [0.9.1](https://github.com/JonathanWoollett-Light/ux2/compare/ux2-macros-v0.9.0...ux2-macros-v0.9.1) - 2026-12-20
 
 ### Added
