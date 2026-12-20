@@ -66,7 +66,7 @@
 //!
 //! Each doubling of the widest width roughly quadruples the code to compile, as there are
 //! operators and conversions between every pair of types. Building ux2 itself (its dependencies
-//! already built) without optimisations takes about 2s, 2s, 6s, 20s and 4m respectively, measured
+//! already built) without optimisations takes about 2s, 4s, 8s, 18s and 1.5m respectively, measured
 //! with Rust 1.100 on a 20-thread x86-64 machine.
 //!
 //! uX2 is `no_std` and needs only `core`. The `std` feature does nothing and is kept so that
