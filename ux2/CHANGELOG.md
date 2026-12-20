@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.1](https://github.com/JonathanWoollett-Light/ux2/compare/ux2-v0.9.0...ux2-v0.9.1) - 2026-12-20
+
+### Added
+
+- fill the gaps against ux and std's integers
+
+### Fixed
+
+- keep `/` and `pow` in range, and format signed types at their width
+
 ## [0.9.0](https://github.com/JonathanWoollett-Light/ux2/compare/ux2-v0.8.7...ux2-v0.9.0) - 2026-12-20
 
 ### Added
