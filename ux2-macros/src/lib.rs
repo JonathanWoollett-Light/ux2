@@ -1,1426 +1,596 @@
-use core::str::FromStr;
+//! The macro behind [ux2](https://docs.rs/ux2): `generate_types!(N)` defines `u1` to `uN` and
+//! `i1` to `iN`, with arithmetic that widens rather than overflows and conversions between
+//! every pair of them.
 
 use proc_macro2::{Literal, TokenStream};
 use quote::{format_ident, quote};
 
-#[cfg(target_pointer_width = "16")]
-const TARGET_POINTER_WIDTH: u8 = 16;
-#[cfg(target_pointer_width = "32")]
-const TARGET_POINTER_WIDTH: u8 = 32;
-#[cfg(target_pointer_width = "64")]
-const TARGET_POINTER_WIDTH: u8 = 64;
-
 #[proc_macro]
 pub fn generate_types(item: proc_macro::TokenStream) -> proc_macro::TokenStream {
-    let mut items = item.into_iter();
-    let max = match items.next() {
-        Some(proc_macro::TokenTree::Literal(literal)) => {
-            u8::from_str(&literal.to_string()).unwrap()
-        }
-        x => panic!("Missing max size, found: {x:?}"),
+    let tokens = item.into_iter().collect::<Vec<_>>();
+    let max = match tokens.as_slice() {
+        [proc_macro::TokenTree::Literal(literal)] => literal
+            .to_string()
+            .parse::<u8>()
+            .expect("the widest width, from 1 to 128"),
+        _ => panic!("expected the widest width, such as `8`, found: {tokens:?}"),
     };
-    assert!(items.next().is_none());
+    assert!(
+        (1..=128).contains(&max),
+        "the widest width must be from 1 to 128"
+    );
 
-    let output = (1..=max).map(|size| {
-        let inner_size = core::cmp::max(size.next_power_of_two(),8);
-        let inner_bytes = (inner_size / 8) as usize;
-        let bits = size as u32;
-        let bytes = match size % 8 {
-            0 => size / 8,
-            1..=7 => (size / 8) + 1,
-            _ => unreachable!()
-        } as usize;
+    let ints = (1..=max).flat_map(|bits| [Int::new(bits, false), Int::new(bits, true)]);
+    ints.map(|int| int.generate(max))
+        .collect::<TokenStream>()
+        .into()
+}
 
-        let unsigned_doc = format!(" The {size}-bit unsigned integer type.");
-        let unsigned_inner_ident = format_ident!("u{inner_size}");
-        let unsigned_inner_ident = quote! { core::primitive::#unsigned_inner_ident };
-        let unsigned_ident = format_ident!("u{size}");
-        let unsigned_max = || 2u128.pow(u32::from(size)) - 1;
-        let unsigned_max_ident = match size {
-            0..=7 => Literal::u8_suffixed(unsigned_max() as u8),
-            8 => Literal::u8_suffixed(u8::MAX),
-            9..=15 => Literal::u16_suffixed(unsigned_max() as u16),
-            16 => Literal::u16_suffixed(u16::MAX),
-            17..=31 => Literal::u32_suffixed(unsigned_max() as u32),
-            32 => Literal::u32_suffixed(u32::MAX),
-            33..=63 => Literal::u64_suffixed(unsigned_max() as u64),
-            64 => Literal::u64_suffixed(u64::MAX),
-            65..=127 => Literal::u128_suffixed(unsigned_max()),
-            128 => Literal::u128_suffixed(u128::MAX),
-            129.. => unreachable!()
+/// An operator's trait, its method and the operator itself, such as `Add`, `add` and `+`.
+type Operator = (TokenStream, TokenStream, TokenStream);
+
+/// One of the integer types: `u{bits}` or `i{bits}`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Int {
+    bits: u8,
+    signed: bool,
+}
+
+impl Int {
+    const fn new(bits: u8, signed: bool) -> Self {
+        Self { bits, signed }
+    }
+
+    /// Its name, such as `u7`: in ux2 the type, in `core` (for the widths 8 to 128) the primitive.
+    fn ident(self) -> proc_macro2::Ident {
+        format_ident!("{}{}", if self.signed { 'i' } else { 'u' }, self.bits)
+    }
+
+    /// The primitive it's stored in: the narrowest of 8, 16, 32, 64 and 128 bits that holds it.
+    fn inner(self) -> Self {
+        Self::new(self.bits.next_power_of_two().max(8), self.signed)
+    }
+
+    fn primitive(self) -> TokenStream {
+        let ident = self.ident();
+        quote! { core::primitive::#ident }
+    }
+
+    fn bytes(self) -> usize {
+        usize::from(self.bits.div_ceil(8))
+    }
+
+    /// Whether every value of `self` is a value of `other`.
+    fn fits_in(self, other: Self) -> bool {
+        match (self.signed, other.signed) {
+            (true, false) => false,
+            (false, true) => self.bits < other.bits,
+            _ => self.bits <= other.bits,
+        }
+    }
+
+    fn min(self) -> i128 {
+        if self.signed {
+            i128::MIN >> (128 - self.bits)
+        } else {
+            0
+        }
+    }
+
+    fn max(self) -> u128 {
+        if self.signed {
+            (1 << (self.bits - 1)) - 1
+        } else {
+            u128::MAX >> (128 - self.bits)
+        }
+    }
+
+    /// The type and every impl ux2 has for it.
+    fn generate(self, max: u8) -> TokenStream {
+        let ty = self.ident();
+        let inner = self.inner().primitive();
+        let suffix = self.inner().ident();
+        let bits = u32::from(self.bits);
+        let shift = Literal::u32_unsuffixed(u32::from(self.inner().bits - self.bits));
+        let (bytes, inner_bytes) = (self.bytes(), self.inner().bytes());
+        let be_start = inner_bytes - bytes;
+
+        let (kind, wrapping_example) = if self.signed {
+            ("signed", format!(" assert_eq!({ty}::MIN.wrapping_add({ty}::try_from(-1{suffix}).unwrap()), {ty}::MAX);"))
+        } else {
+            ("unsigned", format!(" assert_eq!({ty}::MAX.wrapping_add({ty}::try_from(1{suffix}).unwrap()), {ty}::MIN);"))
         };
-        let unsigned_min_ident = match size {
-            0..=8 => Literal::u8_suffixed(0),
-            9..=16 => Literal::u16_suffixed(0),
-            17..=32 => Literal::u32_suffixed(0),
-            33..=64 => Literal::u64_suffixed(0),
-            65..=128 => Literal::u128_suffixed(0),
-            129.. => unreachable!()
+        let doc = format!(" The {bits}-bit {kind} integer type.");
+        let min_example = format!(
+            " assert_eq!({ty}::MIN, {ty}::try_from({}{suffix}).unwrap());",
+            self.min()
+        );
+        let max_example = format!(
+            " assert_eq!({ty}::MAX, {ty}::try_from({}{suffix}).unwrap());",
+            self.max()
+        );
+        let bits_example = format!(" assert_eq!({ty}::BITS, {bits});");
+        let extra_bits = if self.signed {
+            "copies of the sign bit"
+        } else {
+            "zero"
         };
-        let unsigned_one = match size {
-            0..=8 => Literal::u8_suffixed(1),
-            9..=16 => Literal::u16_suffixed(1),
-            17..=32 => Literal::u32_suffixed(1),
-            33..=64 => Literal::u64_suffixed(1),
-            65..=128 => Literal::u128_suffixed(1),
-            129.. => unreachable!()
-        };
+        let to_bytes_doc = format!(" Bits beyond `BITS` are {extra_bits}.");
+        let serde_inner = self.inner().primitive().to_string();
 
-        let unsigned_max_doc = format!(" assert_eq!({unsigned_ident}::MAX, {unsigned_ident}::try_from({unsigned_max_ident}).unwrap());");
-        let unsigned_min_doc = format!(" assert_eq!({unsigned_ident}::MIN, {unsigned_ident}::try_from({unsigned_min_ident}).unwrap());");
-        let unsigned_bits_doc = format!("assert_eq!({unsigned_ident}::BITS, {size});");
-        let unsigned_wrapping_add_examples = format!(" assert_eq!({unsigned_ident}::MAX.wrapping_add({unsigned_ident}::try_from({unsigned_one}).unwrap()), {unsigned_ident}::MIN);");
-
-        let unsigned_add_ops = (1..max).filter(|rhs| core::cmp::max(rhs,&size) < &max).map(|s| {
-            let rhs_ident = format_ident!("u{s}");
-            let out_size = core::cmp::max(size,s) + 1;
-            let out_ident = format_ident!("u{out_size}");
-
+        let checked = [
+            ("checked_add", "addition. Computes `self + rhs`, returning `None` if overflow occurred."),
+            ("checked_sub", "subtraction. Computes `self - rhs`, returning `None` if overflow occurred."),
+            ("checked_mul", "multiplication. Computes `self * rhs`, returning `None` if overflow occurred."),
+            ("checked_div", "division. Computes `self / rhs`, returning `None` if `rhs == 0` or overflow occurred."),
+        ]
+        .map(|(method, doc)| {
+            let method = format_ident!("{method}");
+            let doc = format!(" Checked integer {doc}");
             quote! {
-                impl core::ops::Add<#rhs_ident> for #unsigned_ident {
-                    type Output = #out_ident;
-                    fn add(self, rhs: #rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(self).0;
-                        let y = <#out_ident>::from(rhs).0;
-                        x += y;
-                        #out_ident(x)
+                #[doc = #doc]
+                pub fn #method(self, rhs: Self) -> Option<Self> {
+                    self.0.#method(rhs.0).and_then(Self::in_range)
+                }
+            }
+        });
+
+        let abs = self.signed.then(|| {
+            let unsigned = Self::new(self.bits, false).ident();
+            quote! {
+                /// The absolute value of `self`, as the unsigned type of the same width, which
+                /// holds even `|MIN|`.
+                pub const fn abs(self) -> #unsigned {
+                    #unsigned(self.0.unsigned_abs())
+                }
+            }
+        });
+        let neg = self.signed.then(|| {
+            quote! {
+                impl core::ops::Neg for #ty {
+                    type Output = Self;
+                    fn neg(self) -> Self {
+                        assert_ne!(self, Self::MIN, "attempt to negate with overflow");
+                        Self(-self.0)
                     }
                 }
             }
-        }).collect::<TokenStream>();
+        });
 
-        let unsigned_mul_ops = (1..max).filter(|rhs| rhs+size <= max).map(|rhs|{
-            let out_size = size+rhs;
-            let rhs_ident = format_ident!("u{rhs}");
-            let out_ident = format_ident!("u{out_size}");
-
+        let formatting = [
+            quote!(Display),
+            quote!(Binary),
+            quote!(LowerHex),
+            quote!(UpperHex),
+            quote!(Octal),
+        ]
+        .map(|fmt| {
             quote! {
-                impl core::ops::Mul<#rhs_ident> for #unsigned_ident {
-                    type Output = #out_ident;
-                    fn mul(self, rhs: #rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(self).0;
-                        let y = <#out_ident>::from(rhs).0;
-                        let z = x*y;
-                        #out_ident(z)
+                impl core::fmt::#fmt for #ty {
+                    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                        core::fmt::#fmt::fmt(&self.0, f)
                     }
                 }
             }
-        }).collect::<TokenStream>();
+        });
 
-        let unsigned_sub_ops = (1..max).filter(|rhs| core::cmp::max(rhs,&size) < &max).map(|s| {
-            let rhs_ident = format_ident!("u{s}");
-            let out_size = core::cmp::max(size,s)+1;
-            let out_ident = format_ident!("i{out_size}");
-
+        // With `Self` on both sides, `&`, `|` and `^` stay in range, as does `/` except for
+        // `MIN / -1`.
+        let same_type_ops = [
+            (quote!(BitAnd), quote!(bitand), quote!(&)),
+            (quote!(BitOr), quote!(bitor), quote!(|)),
+            (quote!(BitXor), quote!(bitxor), quote!(^)),
+        ]
+        .map(|(op_trait, method, op)| {
             quote! {
-                impl core::ops::Sub<#rhs_ident> for #unsigned_ident {
-                    type Output = #out_ident;
-                    fn sub(self, rhs: #rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(self).0;
-                        let y = <#out_ident>::from(rhs).0;
-                        x -= y;
-                        #out_ident(x)
+                impl core::ops::#op_trait for #ty {
+                    type Output = Self;
+                    fn #method(self, rhs: Self) -> Self {
+                        Self(self.0 #op rhs.0)
                     }
                 }
             }
-        }).collect::<TokenStream>();
+        });
 
-        let unsigned_rem_ops = (1..max).filter(|rhs|rhs < &max).map(|s|{
-            let rhs_ident = format_ident!("u{s}");
-            let out_size = core::cmp::min(size,s);
-            let out_ident = format_ident!("u{out_size}");
-            let max_ident = core::cmp::max(size,s);
-            let max_ident = format_ident!("u{max_ident}");
+        // One impl for each width of the other operand, and two blanket impls for references,
+        // which build several times faster than an impl for each operand and reference.
+        let by_reference = [
+            (quote!(Add), quote!(add)),
+            (quote!(Sub), quote!(sub)),
+            (quote!(Mul), quote!(mul)),
+            (quote!(Rem), quote!(rem)),
+            (quote!(Div), quote!(div)),
+            (quote!(BitAnd), quote!(bitand)),
+            (quote!(BitOr), quote!(bitor)),
+            (quote!(BitXor), quote!(bitxor)),
+        ]
+        .map(|(op_trait, method)| {
             quote! {
-                impl core::ops::Rem<#rhs_ident> for #unsigned_ident {
-                    type Output = #out_ident;
-                    fn rem(self, rhs: #rhs_ident) -> Self::Output {
-                        let x = <#max_ident>::from(self).0;
-                        let y = <#max_ident>::from(rhs).0;
-                        #out_ident::try_from(x % y).unwrap()
+                impl<'a, R> core::ops::#op_trait<R> for &'a #ty where #ty: core::ops::#op_trait<R> {
+                    type Output = <#ty as core::ops::#op_trait<R>>::Output;
+                    fn #method(self, rhs: R) -> Self::Output {
+                        core::ops::#op_trait::#method(*self, rhs)
+                    }
+                }
+                impl<'a, R: Copy> core::ops::#op_trait<&'a R> for #ty where #ty: core::ops::#op_trait<R> {
+                    type Output = <#ty as core::ops::#op_trait<R>>::Output;
+                    fn #method(self, rhs: &'a R) -> Self::Output {
+                        core::ops::#op_trait::#method(self, *rhs)
                     }
                 }
             }
-        }).collect::<TokenStream>();
+        });
 
-        let signed_doc = format!(" The {size}-bit signed integer type.");
-        let signed_inner_ident = format_ident!("i{inner_size}");
-        let signed_inner_ident = quote! { core::primitive::#signed_inner_ident };
-        let signed_ident = format_ident!("i{size}");
-        let signed_max = 2u128.pow(u32::from(size) - 1) - 1;
-        let signed_max_ident = match size {
-            0..=8 => Literal::i8_suffixed(signed_max as i8),
-            9..=16 => Literal::i16_suffixed(signed_max as i16),
-            17..=32 => Literal::i32_suffixed(signed_max as i32),
-            33..=64 => Literal::i64_suffixed(signed_max as i64),
-            65..=128 => Literal::i128_suffixed(signed_max as i128),
-            129.. => unreachable!()
-        };
-        let signed_min_ident = match size {
-            0..=8 => Literal::i8_suffixed(-(signed_max as i8)-1),
-            9..=16 => Literal::i16_suffixed(-(signed_max as i16)-1),
-            17..=32 => Literal::i32_suffixed(-(signed_max as i32)-1),
-            33..=64 => Literal::i64_suffixed(-(signed_max as i64)-1),
-            65..=128 => Literal::i128_suffixed(-(signed_max as i128)-1),
-            129.. => unreachable!()
-        };
-        let signed_minus_one = match size {
-            0..=8 => Literal::i8_suffixed(-1),
-            9..=16 => Literal::i16_suffixed(-1),
-            17..=32 => Literal::i32_suffixed(-1),
-            33..=64 => Literal::i64_suffixed(-1),
-            65..=128 => Literal::i128_suffixed(-1),
-            129.. => unreachable!()
-        };
-        let signed_zero = match size {
-            0..=8 => Literal::i8_suffixed(0),
-            9..=16 => Literal::i16_suffixed(0),
-            17..=32 => Literal::i32_suffixed(0),
-            33..=64 => Literal::i64_suffixed(0),
-            65..=128 => Literal::i128_suffixed(0),
-            129.. => unreachable!()
-        };
-        let signed_one = match size {
-            0..=8 => Literal::i8_suffixed(1),
-            9..=16 => Literal::i16_suffixed(1),
-            17..=32 => Literal::i32_suffixed(1),
-            33..=64 => Literal::i64_suffixed(1),
-            65..=128 => Literal::i128_suffixed(1),
-            129.. => unreachable!()
-        };
+        let mixed_ops = (1..=max).flat_map(|rhs_bits| {
+            let rhs = Self::new(rhs_bits, self.signed);
+            let wider = self.bits.max(rhs_bits);
+            let narrower = self.bits.min(rhs_bits);
+            let sum = Self::new(wider + 1, self.signed);
+            let difference = Self::new(wider + 1, true);
+            let fits_sum = wider < max;
+            let fits_product = u16::from(self.bits) + u16::from(rhs_bits) <= u16::from(max);
+            [
+                fits_sum.then(|| self.op(rhs, (quote!(Add), quote!(add), quote!(+)), sum, sum)),
+                fits_sum.then(|| {
+                    self.op(
+                        rhs,
+                        (quote!(Sub), quote!(sub), quote!(-)),
+                        difference,
+                        difference,
+                    )
+                }),
+                fits_product.then(|| {
+                    let product = Self::new(self.bits + rhs_bits, self.signed);
+                    self.op(rhs, (quote!(Mul), quote!(mul), quote!(*)), product, product)
+                }),
+                // The remainder is no wider than either operand.
+                Some(self.op(
+                    rhs,
+                    (quote!(Rem), quote!(rem), quote!(%)),
+                    Self::new(narrower, self.signed),
+                    Self::new(wider, self.signed),
+                )),
+            ]
+        });
 
-        let signed_max_doc = format!(" assert_eq!({signed_ident}::MAX, {signed_ident}::try_from({signed_max_ident}).unwrap());");
-        let signed_min_doc = format!(" assert_eq!({signed_ident}::MIN, {signed_ident}::try_from({signed_min_ident}).unwrap());");
-        let signed_bits_doc = format!(" assert_eq!({signed_ident}::BITS, {size});");
-        let signed_wrapping_add_examples = format!(" assert_eq!({signed_ident}::MIN.wrapping_add({signed_ident}::try_from({signed_minus_one}).unwrap()), {signed_ident}::MAX);");
+        let conversions = (1..=max)
+            .flat_map(|bits| [Self::new(bits, false), Self::new(bits, true)])
+            .filter(|&from| from != self)
+            .map(|from| self.conversion(from));
 
-        let signed_add_ops = (1..max).filter(|rhs| core::cmp::max(rhs,&size) < &max).map(|s| {
-            let signed_rhs = format_ident!("i{s}");
-            let output_size = core::cmp::max(size,s) + 1;
-            let signed_ident_plus_one = format_ident!("i{output_size}");
+        let primitive_conversions = [8, 16, 32, 64, 128].map(|bits| {
+            let primitive = Self::new(bits, self.signed);
+            self.primitive_conversions(primitive, primitive.primitive(), TokenStream::new())
+        });
+        // usize and isize, as wide as the target's pointers, which the macro (built for the host)
+        // can't know.
+        let pointer_conversions = [16, 32, 64].map(|bits| {
+            let path = if self.signed {
+                quote!(isize)
+            } else {
+                quote!(usize)
+            };
+            let width = bits.to_string();
+            let cfg = quote! { #[cfg(target_pointer_width = #width)] };
+            self.primitive_conversions(Self::new(bits, self.signed), path, cfg)
+        });
 
-            quote! {
-                impl core::ops::Add<#signed_rhs> for #signed_ident {
-                    type Output = #signed_ident_plus_one;
-                    fn add(self, rhs: #signed_rhs) -> Self::Output {
-                        let mut x = <#signed_ident_plus_one>::from(self).0;
-                        let y = <#signed_ident_plus_one>::from(rhs).0;
-                        x += y;
-                        #signed_ident_plus_one(x)
+        quote! {
+            #[doc = #doc]
+            #[cfg_attr(
+                feature = "serde",
+                derive(serde::Serialize, serde::Deserialize),
+                serde(into = #serde_inner, try_from = #serde_inner)
+            )]
+            #[repr(transparent)]
+            #[derive(Debug, Default, Eq, PartialEq, Ord, PartialOrd, Clone, Copy, Hash)]
+            pub struct #ty(#inner);
+
+            impl #ty {
+                /// The smallest value that can be represented by this integer type.
+                ///
+                /// # Examples
+                ///
+                /// ```
+                /// # use ux2::*;
+                #[doc = #min_example]
+                /// ```
+                pub const MIN: Self = Self(<#inner>::MIN >> #shift);
+
+                /// The largest value that can be represented by this integer type.
+                ///
+                /// # Examples
+                ///
+                /// ```
+                /// # use ux2::*;
+                #[doc = #max_example]
+                /// ```
+                pub const MAX: Self = Self(<#inner>::MAX >> #shift);
+
+                /// The size of this integer type in bits.
+                ///
+                /// # Examples
+                ///
+                /// ```
+                /// # use ux2::*;
+                #[doc = #bits_example]
+                /// ```
+                pub const BITS: core::primitive::u32 = #bits;
+
+                /// `x` as this type.
+                ///
+                /// # Panics
+                ///
+                /// When `x` is out of range.
+                pub const fn new(x: #inner) -> Self {
+                    match Self::in_range(x) {
+                        Some(x) => x,
+                        None => panic!("out of range"),
                     }
+                }
+
+                /// `x` as this type, if it's in range.
+                const fn in_range(x: #inner) -> Option<Self> {
+                    if Self::MIN.0 <= x && x <= Self::MAX.0 {
+                        Some(Self(x))
+                    } else {
+                        None
+                    }
+                }
+
+                /// `x` as this type, if it's in range, for `TryFrom`.
+                const fn try_new(x: #inner) -> Result<Self, TryFromIntError> {
+                    match Self::in_range(x) {
+                        Some(x) => Ok(x),
+                        None => Err(TryFromIntError),
+                    }
+                }
+
+                /// Truncates `self.0` to `BITS`, sign-extending a signed type.
+                const fn mask(self) -> Self {
+                    Self((self.0 << #shift) >> #shift)
+                }
+
+                #abs
+
+                /// Create an integer value from its representation as a byte array in big
+                /// endian. Bits beyond `BITS` are ignored.
+                pub fn from_be_bytes(bytes: [core::primitive::u8; #bytes]) -> Self {
+                    let mut inner = [0; #inner_bytes];
+                    inner[#be_start..].copy_from_slice(&bytes);
+                    Self(<#inner>::from_be_bytes(inner)).mask()
+                }
+
+                /// Create an integer value from its representation as a byte array in little
+                /// endian. Bits beyond `BITS` are ignored.
+                pub fn from_le_bytes(bytes: [core::primitive::u8; #bytes]) -> Self {
+                    let mut inner = [0; #inner_bytes];
+                    inner[..#bytes].copy_from_slice(&bytes);
+                    Self(<#inner>::from_le_bytes(inner)).mask()
+                }
+
+                /// Create an integer value from its memory representation as a byte array in
+                /// native endianness. Bits beyond `BITS` are ignored.
+                ///
+                /// As the target platform’s native endianness is used, portable code likely
+                /// wants to use `from_be_bytes` or `from_le_bytes`, as appropriate instead.
+                pub fn from_ne_bytes(bytes: [core::primitive::u8; #bytes]) -> Self {
+                    if cfg!(target_endian = "big") {
+                        Self::from_be_bytes(bytes)
+                    } else {
+                        Self::from_le_bytes(bytes)
+                    }
+                }
+
+                /// Return the memory representation of this integer as a byte array in
+                /// big-endian (network) byte order.
+                ///
+                #[doc = #to_bytes_doc]
+                pub fn to_be_bytes(self) -> [core::primitive::u8; #bytes] {
+                    self.0.to_be_bytes()[#be_start..].try_into().unwrap()
+                }
+
+                /// Return the memory representation of this integer as a byte array in
+                /// little-endian byte order.
+                ///
+                #[doc = #to_bytes_doc]
+                pub fn to_le_bytes(self) -> [core::primitive::u8; #bytes] {
+                    self.0.to_le_bytes()[..#bytes].try_into().unwrap()
+                }
+
+                /// Return the memory representation of this integer as a byte array in
+                /// native byte order.
+                ///
+                /// As the target platform’s native endianness is used, portable code should
+                /// use `to_be_bytes` or `to_le_bytes`, as appropriate, instead.
+                ///
+                #[doc = #to_bytes_doc]
+                pub fn to_ne_bytes(self) -> [core::primitive::u8; #bytes] {
+                    if cfg!(target_endian = "big") {
+                        self.to_be_bytes()
+                    } else {
+                        self.to_le_bytes()
+                    }
+                }
+
+                /// Converts a string slice in a given base to an integer.
+                ///
+                /// The string is expected to be an optional sign followed by digits.
+                /// Leading and trailing whitespace represent an error. Digits are a subset
+                /// of these characters, depending on radix:
+                ///
+                /// - `0-9`
+                /// - `a-z`
+                /// - `A-Z`
+                ///
+                /// # Panics
+                ///
+                /// This function panics if `radix` is not in the range from 2 to 36.
+                pub fn from_str_radix(src: &str, radix: core::primitive::u32) -> Result<Self, ParseIntError> {
+                    <#inner>::from_str_radix(src, radix)
+                        .ok()
+                        .and_then(Self::in_range)
+                        .ok_or(ParseIntError)
+                }
+
+                /// Raises self to the power of `exp`, using exponentiation by squaring.
+                pub fn pow(self, exp: core::primitive::u32) -> Self {
+                    let x = self.0.pow(exp);
+                    debug_assert!(Self::in_range(x).is_some(), "attempt to multiply with overflow");
+                    Self(x)
+                }
+
+                #(#checked)*
+
+                /// Wrapping (modular) addition. Computes `self + rhs`, wrapping around at
+                /// the boundary of the type.
+                ///
+                /// # Examples
+                ///
+                /// ```
+                /// # use ux2::*;
+                #[doc = #wrapping_example]
+                /// ```
+                pub fn wrapping_add(self, rhs: Self) -> Self {
+                    Self(self.0.wrapping_add(rhs.0)).mask()
+                }
+
+                /// Wrapping (modular) subtraction. Computes `self - rhs`, wrapping around
+                /// at the boundary of the type.
+                pub fn wrapping_sub(self, rhs: Self) -> Self {
+                    Self(self.0.wrapping_sub(rhs.0)).mask()
                 }
             }
-        }).collect::<TokenStream>();
 
-        let signed_mul_ops = (1..max).filter(|rhs| rhs+size <= max).map(|rhs|{
-            let out = size+rhs;
-            let rhs_ident = format_ident!("i{rhs}");
-            let out_ident = format_ident!("i{out}");
-
-            quote! {
-                impl core::ops::Mul<#rhs_ident> for #signed_ident {
-                    type Output = #out_ident;
-                    fn mul(self, rhs: #rhs_ident) -> Self::Output {
-                        let mut x = <#out_ident>::from(self).0;
-                        let y = <#out_ident>::from(rhs).0;
-                        let z = x*y;
-                        #out_ident(z)
-                    }
+            impl core::ops::Div for #ty {
+                type Output = Self;
+                fn div(self, rhs: Self) -> Self {
+                    let x = self.0 / rhs.0;
+                    debug_assert!(Self::in_range(x).is_some(), "attempt to divide with overflow");
+                    Self(x)
                 }
             }
-        }).collect::<TokenStream>();
 
-        let signed_sub_ops = (1..max).filter(|rhs| core::cmp::max(rhs,&size) < &max).map(|s| {
-            let signed_rhs = format_ident!("i{s}");
-            let output_size = core::cmp::max(size,s) + 1;
-            let signed_ident_plus_one = format_ident!("i{output_size}");
-
-            quote! {
-                impl core::ops::Sub<#signed_rhs> for #signed_ident {
-                    type Output = #signed_ident_plus_one;
-                    fn sub(self, rhs: #signed_rhs) -> Self::Output {
-                        let mut x = <#signed_ident_plus_one>::from(self).0;
-                        let y = <#signed_ident_plus_one>::from(rhs).0;
-                        x -= y;
-                        #signed_ident_plus_one(x)
-                    }
+            impl core::ops::Not for #ty {
+                type Output = Self;
+                fn not(self) -> Self {
+                    Self(!self.0).mask()
                 }
             }
-        }).collect::<TokenStream>();
-
-        let signed_rem_ops = (1..max).filter(|rhs|rhs < &max).map(|s|{
-            let rhs_ident = format_ident!("i{s}");
-            let out_size = core::cmp::min(size,s);
-            let out_ident = format_ident!("i{out_size}");
-            let max_ident = core::cmp::max(size,s);
-            let max_ident = format_ident!("i{max_ident}");
-            quote! {
-                impl core::ops::Rem<#rhs_ident> for #signed_ident {
-                    type Output = #out_ident;
-                    fn rem(self, rhs: #rhs_ident) -> Self::Output {
-                        let x = <#max_ident>::from(self).0;
-                        let y = <#max_ident>::from(rhs).0;
-                        #out_ident::try_from(x % y).unwrap()
-                    }
+            impl core::ops::Not for &#ty {
+                type Output = #ty;
+                fn not(self) -> #ty {
+                    !*self
                 }
             }
-        }).collect::<TokenStream>();
 
-        let unsigned_from_implementations = {
-            let pointer_width_from = core::iter::once(match size.cmp(&TARGET_POINTER_WIDTH) {
-                core::cmp::Ordering::Greater => quote! {
-                    impl From<usize> for #unsigned_ident {
-                        fn from(x: usize) -> Self {
-                            Self(x as #unsigned_inner_ident)
-                        }
-                    }
-                    impl TryFrom<#unsigned_ident> for usize {
-                        type Error = TryFromIntError;
-                        fn try_from(x: #unsigned_ident) -> Result<Self, Self::Error> {
-                            usize::try_from(x.0).map_err(|_|TryFromIntError)
-                        }
-                    }
-                },
-                core::cmp::Ordering::Equal => quote! {
-                    impl From<usize> for #unsigned_ident {
-                        fn from(x: usize) -> Self {
-                            Self(x as #unsigned_inner_ident)
-                        }
-                    }
-                    impl From<#unsigned_ident> for usize {
-                        fn from(x: #unsigned_ident) -> Self {
-                            x.0 as usize
-                        }
-                    }
-                },
-                core::cmp::Ordering::Less => quote! {
-                    impl TryFrom<usize> for #unsigned_ident {
-                        type Error = TryFromIntError;
-                        fn try_from(x: usize) -> Result<Self, Self::Error> {
-                            let y = <#unsigned_inner_ident>::try_from(x).map_err(|_|TryFromIntError)?;
-                            if (Self::MIN.0..=Self::MAX.0).contains(&y) {
-                                Ok(Self(y))
-                            }
-                            else {
-                                Err(TryFromIntError)
-                            }
-                        }
-                    }
-                    impl From<#unsigned_ident> for usize {
-                        fn from(x: #unsigned_ident) -> Self {
-                            x.0 as usize
-                        }
-                    }
-                }
-            });
+            #neg
+            #(#formatting)*
+            #(#same_type_ops)*
+            #(#by_reference)*
+            #(#mixed_ops)*
+            #(#conversions)*
+            #(#primitive_conversions)*
+            #(#pointer_conversions)*
+        }
+    }
 
-            let primitive_from = [8,16,32,64,128].into_iter().map(|s| {
-                let from_ident = format_ident!("u{s}");
-                let from_ident = quote! { core::primitive::#from_ident };
-                match size.cmp(&s) {
-                    core::cmp::Ordering::Equal => quote!{
-                        impl From<#from_ident> for #unsigned_ident {
-                            fn from(x: #from_ident) -> Self {
-                                Self(<#unsigned_inner_ident>::from(x))
-                            }
-                        }
-                        impl From<#unsigned_ident> for #from_ident {
-                            fn from(x: #unsigned_ident) -> Self {
-                                <#from_ident>::from(x.0)
-                            }
-                        }
-                    },
-                    core::cmp::Ordering::Greater => quote! {
-                        impl From<#from_ident> for #unsigned_ident {
-                            fn from(x: #from_ident) -> Self {
-                                Self(<#unsigned_inner_ident>::from(x))
-                            }
-                        }
-                        impl TryFrom<#unsigned_ident> for #from_ident {
-                            type Error = TryFromIntError;
-                            fn try_from(x: #unsigned_ident) -> Result<Self, Self::Error> {
-                                <#from_ident>::try_from(x.0).map_err(|_|TryFromIntError)
-                            }
-                        }
-                    },
-                    core::cmp::Ordering::Less => quote! {
-                        impl TryFrom<#from_ident> for #unsigned_ident {
-                            type Error = TryFromIntError;
-                            fn try_from(x: #from_ident) -> Result<Self, Self::Error> {
-                                let y = <#unsigned_inner_ident>::try_from(x).map_err(|_|TryFromIntError)?;
-                                if (Self::MIN.0..=Self::MAX.0).contains(&y) {
-                                    Ok(Self(y))
-                                }
-                                else {
-                                    Err(TryFromIntError)
-                                }
-                            }
-                        }
-                        impl From<#unsigned_ident> for #from_ident {
-                            fn from(x: #unsigned_ident) -> Self {
-                                <#from_ident>::from(x.0)
-                            }
-                        }
-                    }
+    /// `impl #op_trait<rhs> for self`, computing in `via`, which both operands convert into.
+    fn op(self, rhs: Self, (op_trait, method, op): Operator, out: Self, via: Self) -> TokenStream {
+        // Only a remainder computes in a wider type than its output.
+        let cast = (via.inner() != out.inner()).then(|| {
+            let inner = out.inner().primitive();
+            quote! { as #inner }
+        });
+        let (ty, rhs, out_ty, via) = (self.ident(), rhs.ident(), out.ident(), via.ident());
+        quote! {
+            impl core::ops::#op_trait<#rhs> for #ty {
+                type Output = #out_ty;
+                fn #method(self, rhs: #rhs) -> #out_ty {
+                    #out_ty((<#via>::from(self).0 #op <#via>::from(rhs).0) #cast)
                 }
-            });
+            }
+        }
+    }
 
-            let smaller = (1..size).map(|s| {
-                let from_unsigned_ident = format_ident!("u{s}");
-                let from_signed_ident = format_ident!("i{s}");
-                quote! {
-                    impl From<#from_unsigned_ident> for #unsigned_ident {
-                        fn from(x: #from_unsigned_ident) -> #unsigned_ident {
-                            Self(x.0 as #unsigned_inner_ident)
-                        }
-                    }
-                    impl TryFrom<#from_signed_ident> for #unsigned_ident {
-                        type Error = TryFromIntError;
-                        fn try_from(x: #from_signed_ident) -> Result<#unsigned_ident,Self::Error> {
-                            Ok(Self(#unsigned_inner_ident::try_from(x.0).map_err(|_|TryFromIntError)?))
-                        }
-                    }
-                }
-            });
-            let same = core::iter::once({
-                quote! {
-                    impl TryFrom<#signed_ident> for #unsigned_ident {
-                        type Error = TryFromIntError;
-                        fn try_from(x: #signed_ident) -> Result<#unsigned_ident,Self::Error> {
-                            Ok(Self(#unsigned_inner_ident::try_from(x.0).map_err(|_|TryFromIntError)?))
-                        }
-                    }
-                }
-            });
-            let bigger = ((size+1)..=max).map(|s| {
-                let from_unsigned_ident = format_ident!("u{s}");
-                let from_signed_ident = format_ident!("i{s}");
-                quote! {
-                    impl TryFrom<#from_unsigned_ident> for #unsigned_ident {
-                        type Error = TryFromIntError;
-                        fn try_from(x: #from_unsigned_ident) -> Result<#unsigned_ident,Self::Error> {
-                            let y = #unsigned_inner_ident::try_from(x.0).map_err(|_|TryFromIntError)?;
-                            if (#unsigned_ident::MIN.0..=#unsigned_ident::MAX.0).contains(&y) {
-                                Ok(Self(y))
-                            }
-                            else {
-                                Err(TryFromIntError)
-                            }
-                        }
-                    }
-                    impl TryFrom<#from_signed_ident> for #unsigned_ident {
-                        type Error = TryFromIntError;
-                        fn try_from(x: #from_signed_ident) -> Result<#unsigned_ident,Self::Error> {
-                            let y = #unsigned_inner_ident::try_from(x.0).map_err(|_|TryFromIntError)?;
-                            if (#unsigned_ident::MIN.0..=#unsigned_ident::MAX.0).contains(&y) {
-                                Ok(Self(y))
-                            }
-                            else {
-                                Err(TryFromIntError)
-                            }
-                        }
-                    }
-                }
-            });
-            pointer_width_from.chain(primitive_from).chain(smaller).chain(same).chain(bigger).collect::<TokenStream>()
-        };
-        let signed_from_implementations = {
-            let pointer_width_from = core::iter::once(match size.cmp(&TARGET_POINTER_WIDTH) {
-                core::cmp::Ordering::Greater => quote! {
-                    impl From<isize> for #signed_ident {
-                        fn from(x: isize) -> Self {
-                            Self(x as #signed_inner_ident)
-                        }
-                    }
-                    impl TryFrom<#signed_ident> for isize {
-                        type Error = TryFromIntError;
-                        fn try_from(x: #signed_ident) -> Result<Self, Self::Error> {
-                            isize::try_from(x.0).map_err(|_|TryFromIntError)
-                        }
-                    }
-                },
-                core::cmp::Ordering::Equal => quote! {
-                    impl From<isize> for #signed_ident {
-                        fn from(x: isize) -> Self {
-                            Self(x as #signed_inner_ident)
-                        }
-                    }
-                    impl From<#signed_ident> for isize {
-                        fn from(x: #signed_ident) -> Self {
-                            x.0 as isize
-                        }
-                    }
-                },
-                core::cmp::Ordering::Less => quote! {
-                    impl TryFrom<isize> for #signed_ident {
-                        type Error = TryFromIntError;
-                        fn try_from(x: isize) -> Result<Self,Self::Error> {
-                            let y = <#signed_inner_ident>::try_from(x).map_err(|_|TryFromIntError)?;
-                            if (Self::MIN.0..=Self::MAX.0).contains(&y) {
-                                Ok(Self(y))
-                            }
-                            else {
-                                Err(TryFromIntError)
-                            }
-                        }
-                    }
-                    impl From<#signed_ident> for isize {
-                        fn from(x: #signed_ident) -> Self {
-                            x.0 as isize
-                        }
-                    }
-                }
-            });
-
-            let primitive_from = [8,16,32,64,128].into_iter().map(|s| {
-                let from_ident = format_ident!("i{s}");
-                let from_ident = quote! { core::primitive::#from_ident };
-                match size.cmp(&s) {
-                    core::cmp::Ordering::Equal => quote!{
-                        impl From<#from_ident> for #signed_ident {
-                            fn from(x: #from_ident) -> Self {
-                                Self(<#signed_inner_ident>::from(x))
-                            }
-                        }
-                        impl From<#signed_ident> for #from_ident {
-                            fn from(x: #signed_ident) -> Self {
-                                <#from_ident>::from(x.0)
-                            }
-                        }
-                    },
-                    core::cmp::Ordering::Greater => quote! {
-                        impl From<#from_ident> for #signed_ident {
-                            fn from(x: #from_ident) -> Self {
-                                Self(<#signed_inner_ident>::from(x))
-                            }
-                        }
-                        impl TryFrom<#signed_ident> for #from_ident {
-                            type Error = TryFromIntError;
-                            fn try_from(x: #signed_ident) -> Result<Self,Self::Error> {
-                                <#from_ident>::try_from(x.0).map_err(|_|TryFromIntError)
-                            }
-                        }
-                    },
-                    core::cmp::Ordering::Less => quote! {
-                        impl TryFrom<#from_ident> for #signed_ident {
-                            type Error = TryFromIntError;
-                            fn try_from(x: #from_ident) -> Result<Self, Self::Error> {
-                                let y = <#signed_inner_ident>::try_from(x).map_err(|_|TryFromIntError)?;
-                                if (Self::MIN.0..=Self::MAX.0).contains(&y) {
-                                    Ok(Self(y))
-                                }
-                                else {
-                                    Err(TryFromIntError)
-                                }
-                            }
-                        }
-                        impl From<#signed_ident> for #from_ident {
-                            fn from(x: #signed_ident) -> Self {
-                                <#from_ident>::from(x.0)
-                            }
-                        }
-                    }
-                }
-            });
-
-            let smaller = (1..size).map(|s| {
-                let from_unsigned_ident = format_ident!("u{s}");
-                let from_signed_ident = format_ident!("i{s}");
-                quote! {
-                    impl From<#from_unsigned_ident> for #signed_ident {
-                        fn from(x: #from_unsigned_ident) -> #signed_ident {
-                            Self(x.0 as #signed_inner_ident)
-                        }
-                    }
-                    impl From<#from_signed_ident> for #signed_ident {
-                        fn from(x: #from_signed_ident) -> #signed_ident {
-                            Self(x.0 as #signed_inner_ident)
-                        }
-                    }
-                }
-            });
-
-            let same = core::iter::once({
-                quote! {
-                    impl TryFrom<#unsigned_ident> for #signed_ident {
-                        type Error = TryFromIntError;
-                        fn try_from(x: #unsigned_ident) -> Result<#signed_ident,Self::Error> {
-                            Ok(Self(#signed_inner_ident::try_from(x.0).map_err(|_|TryFromIntError)?))
-                        }
-                    }
-                }
-            });
-
-            let bigger = ((size+1)..=max).map(|s| {
-                let from_unsigned_ident = format_ident!("u{s}");
-                let from_signed_ident = format_ident!("i{s}");
-                quote! {
-                    impl TryFrom<#from_unsigned_ident> for #signed_ident {
-                        type Error = TryFromIntError;
-                        fn try_from(x: #from_unsigned_ident) -> Result<#signed_ident,Self::Error> {
-                            let y = #signed_inner_ident::try_from(x.0).map_err(|_|TryFromIntError)?;
-                            if (#signed_ident::MIN.0..=#signed_ident::MAX.0).contains(&y) {
-                                Ok(Self(y))
-                            }
-                            else {
-                                Err(TryFromIntError)
-                            }
-                        }
-                    }
-                    impl TryFrom<#from_signed_ident> for #signed_ident {
-                        type Error = TryFromIntError;
-                        fn try_from(x: #from_signed_ident) -> Result<#signed_ident,Self::Error> {
-                            let y = #signed_inner_ident::try_from(x.0).map_err(|_|TryFromIntError)?;
-                            if (#signed_ident::MIN.0..=#signed_ident::MAX.0).contains(&y) {
-                                Ok(Self(y))
-                            }
-                            else {
-                                Err(TryFromIntError)
-                            }
-                        }
-                    }
-                }
-            });
-            pointer_width_from.chain(primitive_from).chain(smaller).chain(same).chain(bigger).collect::<TokenStream>()
-        };
-        let unsigned_mask = match size {
-            8 | 16 | 32 | 64 | 128 => quote! { #unsigned_min_ident },
-            _ => quote! { (#unsigned_one << #size) }
-        };
-        let signed_mask = match size {
-            8 | 16 | 32 | 64 | 128 => quote! { #signed_zero },
-            _ => quote! { (#signed_one << #size) }
-        };
-
-        let signed_abs = if let Some(minus @ 1..) = size.checked_sub(1) {
-            let ident = format_ident!("u{minus}");
-            let inner_size = core::cmp::max(minus.next_power_of_two(),8);
-            let inner_ident = format_ident!("u{inner_size}");
-            let inner_ident = quote! { core::primitive::#inner_ident };
+    /// `From<from> for self` when every value of `from` fits, otherwise `TryFrom`.
+    fn conversion(self, from: Self) -> TokenStream {
+        let (ty, inner, from_ty) = (self.ident(), self.inner().primitive(), from.ident());
+        if from.fits_in(self) {
             quote! {
-                /// Computes the absolute value of self.
-                pub const fn abs(self) -> #ident {
-                    #ident(self.0.abs() as #inner_ident)
+                impl From<#from_ty> for #ty {
+                    fn from(x: #from_ty) -> Self {
+                        Self(x.0 as #inner)
+                    }
                 }
             }
         } else {
-            TokenStream::new()
-        };
-
-        quote! {
-            #[doc=#unsigned_doc]
-            #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
-            #[repr(transparent)]
-            #[derive(Debug, Eq, PartialEq, Ord, PartialOrd, Clone, Copy, Hash)]
-            pub struct #unsigned_ident(#unsigned_inner_ident);
-            impl core::default::Default for #unsigned_ident {
-                fn default() -> Self {
-                    #unsigned_ident::new(#unsigned_inner_ident::default())
-                }
-            }
-            impl #unsigned_ident {
-                fn mask(self) -> Self {
-                    Self(self.0 & #unsigned_mask.overflowing_sub(#unsigned_one).0)
-                }
-
-                /// The smallest value that can be represented by this integer type.
-                /// 
-                /// # Examples
-                /// 
-                /// Basic usage:
-                /// ```
-                /// # use ux2::*;
-                #[doc=#unsigned_min_doc]
-                /// ```
-                pub const MIN: #unsigned_ident = #unsigned_ident(#unsigned_min_ident);
-                /// The largest value that can be represented by this integer type.
-                /// 
-                /// # Examples
-                /// 
-                /// Basic usage:
-                /// ```
-                /// # use ux2::*;
-                #[doc=#unsigned_max_doc]
-                /// ```
-                pub const MAX: #unsigned_ident = #unsigned_ident(#unsigned_max_ident);
-                /// The size of this integer type in bits.
-                /// 
-                /// # Examples
-                /// 
-                /// ```
-                /// # use ux2::*;
-                #[doc=#unsigned_bits_doc]
-                /// ```
-                pub const BITS: core::primitive::u32 = #bits;
-
-                /// Equivalent of an `as` cast.
-                ///
-                /// # Panics
-                ///
-                /// When `x` is out of bounds.
-                pub const fn new(x: #unsigned_inner_ident) -> Self {
-                    assert!(x >= Self::MIN.0 && x <= Self::MAX.0);
-                    Self(x)
-                }
-
-                /// Create a native endian integer value from its representation as a byte
-                /// array in big endian.
-                pub fn from_be_bytes(bytes: [core::primitive::u8; #bytes]) -> Self {
-                    let mut arr = [0u8; #inner_bytes];
-                    unsafe {
-                        arr.as_mut_ptr().copy_from_nonoverlapping(&bytes[0],#bytes);
-                    }
-                    Self(#unsigned_inner_ident::from_be_bytes(arr))
-                }
-                /// Create a native endian integer value from its representation as a byte
-                /// array in little endian.
-                pub fn from_le_bytes(bytes: [core::primitive::u8; #bytes]) -> Self {
-                    let mut arr = [0u8; #inner_bytes];
-                    unsafe {
-                        arr.as_mut_ptr().copy_from_nonoverlapping(&bytes[0],#bytes);
-                    }
-                    Self(#unsigned_inner_ident::from_le_bytes(arr))
-                }
-                /// Create a native endian integer value from its memory representation as a
-                /// byte array in native endianness.
-                ///
-                /// As the target platform’s native endianness is used, portable code likely
-                /// wants to use `from_be_bytes` or `from_le_bytes`, as appropriate instead.
-                pub fn from_ne_bytes(bytes: [core::primitive::u8; #bytes]) -> Self {
-                    // https://doc.rust-lang.org/reference/conditional-compilation.html#target_endian
-                    #[cfg(target_endian="big")]
-                    let ret = Self::from_be_bytes(bytes);
-                    #[cfg(target_endian="little")]
-                    let ret = Self::from_le_bytes(bytes);
-                    ret
-                }
-
-                /// Return the memory representation of this integer as a byte array in
-                /// big-endian (network) byte order.
-                pub fn to_be_bytes(self) -> [core::primitive::u8; #bytes] {
-                    let mut arr = self.0.to_be_bytes();
-                    array_rsplit_array_mut::<_,#inner_bytes,#bytes>(&mut arr).1.clone()
-                }
-                /// Return the memory representation of this integer as a byte array in
-                /// little-endian byte order.
-                pub fn to_le_bytes(self) -> [core::primitive::u8; #bytes] {
-                    let mut arr = self.0.to_le_bytes();
-                    array_split_array_mut::<_,#inner_bytes,#bytes>(&mut arr).0.clone()
-                }
-                /// Return the memory representation of this integer as a byte array in
-                /// native byte order.
-                ///
-                /// As the target platform’s native endianness is used, portable code should
-                /// use `to_be_bytes` or `to_le_bytes`, as appropriate, instead.
-                pub fn to_ne_bytes(self) -> [core::primitive::u8; #bytes] {
-                    // https://doc.rust-lang.org/reference/conditional-compilation.html#target_endian
-                    #[cfg(target_endian="big")]
-                    let ret = self.to_be_bytes();
-                    #[cfg(target_endian="little")]
-                    let ret = self.to_be_bytes();
-                    ret
-                }
-
-                /// Converts a string slice in a given base to an integer.
-                ///
-                /// The string is expected to be an optional + sign followed by digits.
-                /// Leading and trailing whitespace represent an error. Digits are a subset
-                /// of these characters, depending on radix:
-                /// 
-                /// - `0-9`
-                /// - `a-z`
-                /// - `A-Z`
-                /// 
-                /// # Panics
-                /// 
-                /// This function panics if `radix` is not in the range from 2 to 36.
-                pub fn from_str_radix(src: &str, radix: core::primitive::u32) -> Result<#unsigned_ident, ParseIntError> {
-                    let x = #unsigned_inner_ident::from_str_radix(src,radix).map_err(|_|ParseIntError)?;
-                    if (#unsigned_ident::MIN.0..#unsigned_ident::MAX.0).contains(&x) {
-                        Ok(Self(x))
-                    }
-                    else {
-                        Err(ParseIntError)
+            quote! {
+                impl TryFrom<#from_ty> for #ty {
+                    type Error = TryFromIntError;
+                    fn try_from(x: #from_ty) -> Result<Self, TryFromIntError> {
+                        match <#inner>::try_from(x.0) {
+                            Ok(x) => Self::try_new(x),
+                            Err(_) => Err(TryFromIntError),
+                        }
                     }
                 }
-
-                /// Raises self to the power of `exp`, using exponentiation by squaring.
-                pub fn pow(self, exp: core::primitive::u32) -> #unsigned_ident {
-                    let x = self.0.pow(exp);
-                    debug_assert!((#unsigned_ident::MIN.0..#unsigned_ident::MAX.0).contains(&x));
-                    Self(x)
-                }
-
-                /// Checked integer addition. Computes `self + rhs`, returning `None` if overflow occurred.
-                pub fn checked_add(self, rhs: #unsigned_ident) -> Option<#unsigned_ident> {
-                    match self.0.checked_add(rhs.0) {
-                        Some(x) if (#unsigned_ident::MIN.0..#unsigned_ident::MAX.0).contains(&x) => Some(Self(x)),
-                        _ => None
-                    }
-                }
-                /// Checked integer division. Computes `self / rhs`, returning `None` if `rhs == 0`.
-                pub fn checked_div(self, rhs: #unsigned_ident) -> Option<#unsigned_ident> {
-                    match self.0.checked_div(rhs.0) {
-                        Some(x) if (#unsigned_ident::MIN.0..#unsigned_ident::MAX.0).contains(&x) => Some(Self(x)),
-                        _ => None
-                    }
-                }
-                /// Checked integer multiplication. Computes `self * rhs`, returning `None` if overflow occurred.
-                pub fn checked_mul(self, rhs: #unsigned_ident) -> Option<#unsigned_ident> {
-                    match self.0.checked_mul(rhs.0) {
-                        Some(x) if (#unsigned_ident::MIN.0..#unsigned_ident::MAX.0).contains(&x) => Some(Self(x)),
-                        _ => None
-                    }
-                }
-                /// Checked integer subtraction. Computes `self - rhs`, returning `None` if overflow occurred.
-                pub fn checked_sub(self, rhs: #unsigned_ident) -> Option<#unsigned_ident> {
-                    match self.0.checked_sub(rhs.0) {
-                        Some(x) if (#unsigned_ident::MIN.0..#unsigned_ident::MAX.0).contains(&x) => Some(Self(x)),
-                        _ => None
-                    }
-                }
-                /// Wrapping (modular) addition. Computes `self + rhs`, wrapping around at
-                /// the boundary of the type.
-                ///
-                /// # Examples
-                ///
-                /// Basic usage:
-                ///
-                /// ```
-                /// # use ux2::*;
-                #[doc=#unsigned_wrapping_add_examples]
-                /// ```
-                pub fn wrapping_add(self, rhs: #unsigned_ident) -> #unsigned_ident {
-                    Self(self.0.overflowing_add(rhs.0).0).mask()
-                }
-
-                /// Wrapping (modular) subtraction. Computes `self - rhs`, wrapping around
-                /// at the boundary of the type.
-                pub fn wrapping_sub(self, rhs: #unsigned_ident) -> #unsigned_ident {
-                    Self(self.0.overflowing_sub(rhs.0).0).mask()
-                }
             }
-
-            #unsigned_add_ops
-            #unsigned_mul_ops
-            #unsigned_sub_ops
-            #unsigned_rem_ops
-
-            impl<'a, R> core::ops::Add<R> for &'a #unsigned_ident where #unsigned_ident: core::ops::Add<R> {
-                type Output = <#unsigned_ident as core::ops::Add<R>>::Output;
-                fn add(self, rhs: R) -> Self::Output { core::ops::Add::add(*self, rhs) }
-            }
-            impl<'a, R: Copy> core::ops::Add<&'a R> for #unsigned_ident where #unsigned_ident: core::ops::Add<R> {
-                type Output = <#unsigned_ident as core::ops::Add<R>>::Output;
-                fn add(self, rhs: &'a R) -> Self::Output { core::ops::Add::add(self, *rhs) }
-            }
-            impl<'a, R> core::ops::Sub<R> for &'a #unsigned_ident where #unsigned_ident: core::ops::Sub<R> {
-                type Output = <#unsigned_ident as core::ops::Sub<R>>::Output;
-                fn sub(self, rhs: R) -> Self::Output { core::ops::Sub::sub(*self, rhs) }
-            }
-            impl<'a, R: Copy> core::ops::Sub<&'a R> for #unsigned_ident where #unsigned_ident: core::ops::Sub<R> {
-                type Output = <#unsigned_ident as core::ops::Sub<R>>::Output;
-                fn sub(self, rhs: &'a R) -> Self::Output { core::ops::Sub::sub(self, *rhs) }
-            }
-            impl<'a, R> core::ops::Mul<R> for &'a #unsigned_ident where #unsigned_ident: core::ops::Mul<R> {
-                type Output = <#unsigned_ident as core::ops::Mul<R>>::Output;
-                fn mul(self, rhs: R) -> Self::Output { core::ops::Mul::mul(*self, rhs) }
-            }
-            impl<'a, R: Copy> core::ops::Mul<&'a R> for #unsigned_ident where #unsigned_ident: core::ops::Mul<R> {
-                type Output = <#unsigned_ident as core::ops::Mul<R>>::Output;
-                fn mul(self, rhs: &'a R) -> Self::Output { core::ops::Mul::mul(self, *rhs) }
-            }
-            impl<'a, R> core::ops::Rem<R> for &'a #unsigned_ident where #unsigned_ident: core::ops::Rem<R> {
-                type Output = <#unsigned_ident as core::ops::Rem<R>>::Output;
-                fn rem(self, rhs: R) -> Self::Output { core::ops::Rem::rem(*self, rhs) }
-            }
-            impl<'a, R: Copy> core::ops::Rem<&'a R> for #unsigned_ident where #unsigned_ident: core::ops::Rem<R> {
-                type Output = <#unsigned_ident as core::ops::Rem<R>>::Output;
-                fn rem(self, rhs: &'a R) -> Self::Output { core::ops::Rem::rem(self, *rhs) }
-            }
-
-            impl core::ops::Div<&#unsigned_ident> for &#unsigned_ident {
-                type Output = #unsigned_ident;
-                fn div(self, rhs: &#unsigned_ident) -> Self::Output {
-                    let x = self.0 / rhs.0;
-                    debug_assert!((#unsigned_ident::MIN.0..#unsigned_ident::MAX.0).contains(&x));
-                    #unsigned_ident(x)
-                }
-            }
-            impl core::ops::Div<&#unsigned_ident> for #unsigned_ident {
-                type Output = #unsigned_ident;
-                fn div(self, rhs: &#unsigned_ident) -> Self::Output {
-                    let x = self.0 / rhs.0;
-                    debug_assert!((#unsigned_ident::MIN.0..#unsigned_ident::MAX.0).contains(&x));
-                    #unsigned_ident(x)
-                }
-            }
-            impl<'a> core::ops::Div<#unsigned_ident> for &'a #unsigned_ident {
-                type Output = #unsigned_ident;
-                fn div(self, rhs: #unsigned_ident) -> Self::Output {
-                    let x = self.0 / rhs.0;
-                    debug_assert!((#unsigned_ident::MIN.0..#unsigned_ident::MAX.0).contains(&x));
-                    #unsigned_ident(x)
-                }
-            }
-            impl core::ops::Div<#unsigned_ident> for #unsigned_ident {
-                type Output = #unsigned_ident;
-                fn div(self, rhs: #unsigned_ident) -> Self::Output {
-                    let x = self.0 / rhs.0;
-                    debug_assert!((#unsigned_ident::MIN.0..#unsigned_ident::MAX.0).contains(&x));
-                    #unsigned_ident(x)
-                }
-            }
-
-            impl core::fmt::Display for #unsigned_ident {
-                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    write!(f,"{}",self.0)
-                }
-            }
-            impl core::fmt::Binary for #unsigned_ident {
-                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    core::fmt::Binary::fmt(&self.0, f)
-                }
-            }
-            impl core::fmt::LowerHex for #unsigned_ident {
-                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    core::fmt::LowerHex::fmt(&self.0, f)
-                }
-            }
-            impl core::fmt::UpperHex for #unsigned_ident {
-                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    core::fmt::UpperHex::fmt(&self.0, f)
-                }
-            }
-            impl core::fmt::Octal for #unsigned_ident {
-                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    core::fmt::Octal::fmt(&self.0, f)
-                }
-            }
-
-            impl core::ops::BitAnd<&#unsigned_ident> for &#unsigned_ident {
-                type Output = <#unsigned_ident as core::ops::BitAnd<#unsigned_ident>>::Output;
-
-                fn bitand(self, rhs: &#unsigned_ident) -> Self::Output {
-                    #unsigned_ident(self.0 & rhs.0)
-                }
-            }
-            impl core::ops::BitAnd<&#unsigned_ident> for #unsigned_ident {
-                type Output = <#unsigned_ident as core::ops::BitAnd<#unsigned_ident>>::Output;
-
-                fn bitand(self, rhs: &#unsigned_ident) -> Self::Output {
-                    #unsigned_ident(self.0 & rhs.0)
-                }
-            }
-            impl<'a> core::ops::BitAnd<#unsigned_ident> for &'a #unsigned_ident {
-                type Output = <#unsigned_ident as core::ops::BitAnd<#unsigned_ident>>::Output;
-
-                fn bitand(self, rhs: #unsigned_ident) -> Self::Output {
-                    #unsigned_ident(self.0 & rhs.0)
-                }
-            }
-            impl core::ops::BitAnd<#unsigned_ident> for #unsigned_ident {
-                type Output = Self;
-
-                fn bitand(self, rhs: Self) -> Self::Output {
-                    #unsigned_ident(self.0 & rhs.0)
-                }
-            }
-
-            impl core::ops::BitOr<&#unsigned_ident> for &#unsigned_ident {
-                type Output = <#unsigned_ident as core::ops::BitOr<#unsigned_ident>>::Output;
-
-                fn bitor(self, rhs: &#unsigned_ident) -> Self::Output {
-                    #unsigned_ident(self.0 | rhs.0)
-                }
-            }
-            impl core::ops::BitOr<&#unsigned_ident> for #unsigned_ident {
-                type Output = <#unsigned_ident as core::ops::BitOr<#unsigned_ident>>::Output;
-
-                fn bitor(self, rhs: &#unsigned_ident) -> Self::Output {
-                    #unsigned_ident(self.0 | rhs.0)
-                }
-            }
-            impl<'a> core::ops::BitOr<#unsigned_ident> for &'a #unsigned_ident {
-                type Output = <#unsigned_ident as core::ops::BitOr<#unsigned_ident>>::Output;
-
-                fn bitor(self, rhs: #unsigned_ident) -> Self::Output {
-                    #unsigned_ident(self.0 | rhs.0)
-                }
-            }
-            impl core::ops::BitOr<#unsigned_ident> for #unsigned_ident {
-                type Output = Self;
-
-                fn bitor(self, rhs: Self) -> Self::Output {
-                    #unsigned_ident(self.0 | rhs.0)
-                }
-            }
-
-            impl core::ops::BitXor<&#unsigned_ident> for &#unsigned_ident {
-                type Output = <#unsigned_ident as core::ops::BitXor<#unsigned_ident>>::Output;
-
-                fn bitxor(self, rhs: &#unsigned_ident) -> Self::Output {
-                    #unsigned_ident(self.0 ^ rhs.0)
-                }
-            }
-            impl core::ops::BitXor<&#unsigned_ident> for #unsigned_ident {
-                type Output = <#unsigned_ident as core::ops::BitXor<#unsigned_ident>>::Output;
-
-                fn bitxor(self, rhs: &#unsigned_ident) -> Self::Output {
-                    #unsigned_ident(self.0 ^ rhs.0)
-                }
-            }
-            impl<'a> core::ops::BitXor<#unsigned_ident> for &'a #unsigned_ident {
-                type Output = <#unsigned_ident as core::ops::BitXor<#unsigned_ident>>::Output;
-
-                fn bitxor(self, rhs: #unsigned_ident) -> Self::Output {
-                    #unsigned_ident(self.0 ^ rhs.0)
-                }
-            }
-            impl core::ops::BitXor<#unsigned_ident> for #unsigned_ident {
-                type Output = Self;
-
-                fn bitxor(self, rhs: Self) -> Self::Output {
-                    #unsigned_ident(self.0 ^ rhs.0)
-                }
-            }
-
-            impl core::ops::Not for #unsigned_ident {
-                type Output = Self;
-
-                fn not(self) -> Self::Output {
-                    #unsigned_ident(self.0)
-                }
-            }
-            impl core::ops::Not for &#unsigned_ident {
-                type Output = <#unsigned_ident as core::ops::Not>::Output;
-
-                fn not(self) -> Self::Output {
-                    #unsigned_ident(self.0)
-                }
-            }
-
-            #unsigned_from_implementations
-
-            #[doc=#signed_doc]
-            #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
-            #[repr(transparent)]
-            #[derive(Debug, Eq, PartialEq, Ord, PartialOrd, Clone, Copy, Hash)]
-            pub struct #signed_ident(#signed_inner_ident);
-            impl core::default::Default for #signed_ident {
-                fn default() -> Self {
-                    #signed_ident::new(#signed_inner_ident::default())
-                }
-            }
-            impl #signed_ident {
-                fn mask(self) -> Self {
-                    let x = if self.0 & (#signed_one << (#size - 1)) == 0 {
-                        self.0 & #signed_mask.overflowing_sub(#signed_one).0
-                    }
-                    else {
-                        self.0 | !#signed_mask.overflowing_sub(#signed_one).0
-                    };
-                    Self(x)
-                }
-
-                /// The smallest value that can be represented by this integer type.
-                /// 
-                /// # Examples
-                /// 
-                /// Basic usage:
-                /// ```
-                /// # use ux2::*;
-                #[doc=#signed_min_doc]
-                /// ```
-                pub const MIN: #signed_ident = #signed_ident(#signed_min_ident);
-                /// The largest value that can be represented by this integer type.
-                /// 
-                /// # Examples
-                /// 
-                /// Basic usage:
-                /// ```
-                /// # use ux2::*;
-                #[doc=#signed_max_doc]
-                /// ```
-                pub const MAX: #signed_ident = #signed_ident(#signed_max_ident);
-                /// The size of this integer type in bits.
-                /// 
-                /// # Examples
-                /// 
-                /// ```
-                /// # use ux2::*;
-                #[doc=#signed_bits_doc]
-                /// ```
-                pub const BITS: core::primitive::u32 = #bits;
-
-                /// Equivalent of an `as` cast.
-                ///
-                /// # Panics
-                ///
-                /// When `x` is out of bounds.
-                pub const fn new(x: #signed_inner_ident) -> Self {
-                    assert!(x >= Self::MIN.0 && x <= Self::MAX.0);
-                    Self(x)
-                }
-
-                #signed_abs
-
-                /// Create a native endian integer value from its representation as a byte
-                /// array in big endian.
-                pub fn from_be_bytes(bytes: [core::primitive::u8; #bytes]) -> Self {
-                    let mut arr = [0u8; #inner_bytes];
-                    unsafe {
-                        arr.as_mut_ptr().copy_from_nonoverlapping(&bytes[0],#bytes);
-                    }
-                    Self(#signed_inner_ident::from_be_bytes(arr))
-                }
-                /// Create a native endian integer value from its representation as a byte
-                /// array in little endian.
-                pub fn from_le_bytes(bytes: [core::primitive::u8; #bytes]) -> Self {
-                    let mut arr = [0u8; #inner_bytes];
-                    unsafe {
-                        arr.as_mut_ptr().copy_from_nonoverlapping(&bytes[0],#bytes);
-                    }
-                    Self(#signed_inner_ident::from_le_bytes(arr))
-                }
-                /// Create a native endian integer value from its memory representation as a
-                /// byte array in native endianness.
-                ///
-                /// As the target platform’s native endianness is used, portable code likely
-                /// wants to use `from_be_bytes` or `from_le_bytes`, as appropriate instead.
-                pub fn from_ne_bytes(bytes: [core::primitive::u8; #bytes]) -> Self {
-                    // https://doc.rust-lang.org/reference/conditional-compilation.html#target_endian
-                    #[cfg(target_endian="big")]
-                    let ret = Self::from_be_bytes(bytes);
-                    #[cfg(target_endian="little")]
-                    let ret = Self::from_le_bytes(bytes);
-                    ret
-                }
-
-                /// Return the memory representation of this integer as a byte array in
-                /// big-endian (network) byte order.
-                /// 
-                /// Unused bits are undefined.
-                pub fn to_be_bytes(self) -> [core::primitive::u8; #bytes] {
-                    let mut arr = self.0.to_be_bytes();
-                    array_rsplit_array_mut::<_,#inner_bytes,#bytes>(&mut arr).1.clone()
-                }
-                /// Return the memory representation of this integer as a byte array in
-                /// little-endian byte order.
-                /// 
-                /// Unused bits are undefined.
-                pub fn to_le_bytes(self) -> [core::primitive::u8; #bytes] {
-                    let mut arr = self.0.to_le_bytes();
-                    array_split_array_mut::<_,#inner_bytes,#bytes>(&mut arr).0.clone()
-                }
-                /// Return the memory representation of this integer as a byte array in
-                /// native byte order.
-                ///
-                /// As the target platform’s native endianness is used, portable code should
-                /// use `to_be_bytes` or `to_le_bytes`, as appropriate, instead.
-                /// 
-                /// Unused bits are undefined.
-                pub fn to_ne_bytes(self) -> [core::primitive::u8; #bytes] {
-                    // https://doc.rust-lang.org/reference/conditional-compilation.html#target_endian
-                    #[cfg(target_endian="big")]
-                    let ret = self.to_be_bytes();
-                    #[cfg(target_endian="little")]
-                    let ret = self.to_be_bytes();
-                    ret
-                }
-
-                /// Converts a string slice in a given base to an integer.
-                ///
-                /// The string is expected to be an optional + sign followed by digits.
-                /// Leading and trailing whitespace represent an error. Digits are a subset
-                /// of these characters, depending on radix:
-                /// 
-                /// - `0-9`
-                /// - `a-z`
-                /// - `A-Z`
-                /// 
-                /// # Panics
-                /// 
-                /// This function panics if `radix` is not in the range from 2 to 36.
-                pub fn from_str_radix(src: &str, radix: core::primitive::u32) -> Result<#signed_ident, ParseIntError> {
-                    let x = #signed_inner_ident::from_str_radix(src,radix).map_err(|_|ParseIntError)?;
-                    if (#signed_ident::MIN.0..#signed_ident::MAX.0).contains(&x) {
-                        Ok(Self(x))
-                    }
-                    else {
-                        Err(ParseIntError)
-                    }
-                }
-
-                /// Raises self to the power of `exp`, using exponentiation by squaring.
-                pub fn pow(self, exp: core::primitive::u32) -> #signed_ident {
-                    let x = self.0.pow(exp);
-                    debug_assert!((#signed_ident::MIN.0..#signed_ident::MAX.0).contains(&x));
-                    Self(x)
-                }
-
-                /// Checked integer addition. Computes `self + rhs`, returning `None` if overflow occurred.
-                pub fn checked_add(self, rhs: #signed_ident) -> Option<#signed_ident> {
-                    match self.0.checked_add(rhs.0) {
-                        Some(x) if (#signed_ident::MIN.0..#signed_ident::MAX.0).contains(&x) => Some(Self(x)),
-                        _ => None
-                    }
-                }
-                /// Checked integer division. Computes `self / rhs`, returning `None` if `rhs == 0`.
-                pub fn checked_div(self, rhs: #signed_ident) -> Option<#signed_ident> {
-                    match self.0.checked_div(rhs.0) {
-                        Some(x) if (#signed_ident::MIN.0..#signed_ident::MAX.0).contains(&x) => Some(Self(x)),
-                        _ => None
-                    }
-                }
-                /// Checked integer multiplication. Computes `self * rhs`, returning `None` if overflow occurred.
-                pub fn checked_mul(self, rhs: #signed_ident) -> Option<#signed_ident> {
-                    match self.0.checked_mul(rhs.0) {
-                        Some(x) if (#signed_ident::MIN.0..#signed_ident::MAX.0).contains(&x) => Some(Self(x)),
-                        _ => None
-                    }
-                }
-                /// Checked integer subtraction. Computes `self - rhs`, returning `None` if overflow occurred.
-                pub fn checked_sub(self, rhs: #signed_ident) -> Option<#signed_ident> {
-                    match self.0.checked_sub(rhs.0) {
-                        Some(x) if (#signed_ident::MIN.0..#signed_ident::MAX.0).contains(&x) => Some(Self(x)),
-                        _ => None
-                    }
-                }
-
-                /// Wrapping (modular) addition. Computes `self + rhs`, wrapping around at
-                /// the boundary of the type.
-                ///
-                /// # Examples
-                ///
-                /// Basic usage:
-                ///
-                /// ```
-                /// # use ux2::*;
-                #[doc=#signed_wrapping_add_examples]
-                /// ```
-                pub fn wrapping_add(self, rhs: #signed_ident) -> #signed_ident {
-                    Self(self.0.overflowing_add(rhs.0).0).mask()
-                }
-
-                /// Wrapping (modular) subtraction. Computes `self - rhs`, wrapping around
-                /// at the boundary of the type.
-                pub fn wrapping_sub(self, rhs: #signed_ident) -> #signed_ident {
-                    Self(self.0.overflowing_sub(rhs.0).0).mask()
-                }
-            }
-
-            #signed_add_ops
-            #signed_mul_ops
-            #signed_sub_ops
-            #signed_rem_ops
-
-            impl<'a, R> core::ops::Add<R> for &'a #signed_ident where #signed_ident: core::ops::Add<R> {
-                type Output = <#signed_ident as core::ops::Add<R>>::Output;
-                fn add(self, rhs: R) -> Self::Output { core::ops::Add::add(*self, rhs) }
-            }
-            impl<'a, R: Copy> core::ops::Add<&'a R> for #signed_ident where #signed_ident: core::ops::Add<R> {
-                type Output = <#signed_ident as core::ops::Add<R>>::Output;
-                fn add(self, rhs: &'a R) -> Self::Output { core::ops::Add::add(self, *rhs) }
-            }
-            impl<'a, R> core::ops::Sub<R> for &'a #signed_ident where #signed_ident: core::ops::Sub<R> {
-                type Output = <#signed_ident as core::ops::Sub<R>>::Output;
-                fn sub(self, rhs: R) -> Self::Output { core::ops::Sub::sub(*self, rhs) }
-            }
-            impl<'a, R: Copy> core::ops::Sub<&'a R> for #signed_ident where #signed_ident: core::ops::Sub<R> {
-                type Output = <#signed_ident as core::ops::Sub<R>>::Output;
-                fn sub(self, rhs: &'a R) -> Self::Output { core::ops::Sub::sub(self, *rhs) }
-            }
-            impl<'a, R> core::ops::Mul<R> for &'a #signed_ident where #signed_ident: core::ops::Mul<R> {
-                type Output = <#signed_ident as core::ops::Mul<R>>::Output;
-                fn mul(self, rhs: R) -> Self::Output { core::ops::Mul::mul(*self, rhs) }
-            }
-            impl<'a, R: Copy> core::ops::Mul<&'a R> for #signed_ident where #signed_ident: core::ops::Mul<R> {
-                type Output = <#signed_ident as core::ops::Mul<R>>::Output;
-                fn mul(self, rhs: &'a R) -> Self::Output { core::ops::Mul::mul(self, *rhs) }
-            }
-            impl<'a, R> core::ops::Rem<R> for &'a #signed_ident where #signed_ident: core::ops::Rem<R> {
-                type Output = <#signed_ident as core::ops::Rem<R>>::Output;
-                fn rem(self, rhs: R) -> Self::Output { core::ops::Rem::rem(*self, rhs) }
-            }
-            impl<'a, R: Copy> core::ops::Rem<&'a R> for #signed_ident where #signed_ident: core::ops::Rem<R> {
-                type Output = <#signed_ident as core::ops::Rem<R>>::Output;
-                fn rem(self, rhs: &'a R) -> Self::Output { core::ops::Rem::rem(self, *rhs) }
-            }
-
-            impl core::ops::Div<&#signed_ident> for &#signed_ident {
-                type Output = #signed_ident;
-                fn div(self, rhs: &#signed_ident) -> Self::Output {
-                    let x = self.0 / rhs.0;
-                    debug_assert!((#signed_ident::MIN.0..#signed_ident::MAX.0).contains(&x));
-                    #signed_ident(x)
-                }
-            }
-            impl core::ops::Div<&#signed_ident> for #signed_ident {
-                type Output = #signed_ident;
-                fn div(self, rhs: &#signed_ident) -> Self::Output {
-                    let x = self.0 / rhs.0;
-                    debug_assert!((#signed_ident::MIN.0..#signed_ident::MAX.0).contains(&x));
-                    #signed_ident(x)
-                }
-            }
-            impl<'a> core::ops::Div<#signed_ident> for &'a #signed_ident {
-                type Output = #signed_ident;
-                fn div(self, rhs: #signed_ident) -> Self::Output {
-                    let x = self.0 / rhs.0;
-                    debug_assert!((#signed_ident::MIN.0..#signed_ident::MAX.0).contains(&x));
-                    #signed_ident(x)
-                }
-            }
-            impl core::ops::Div<#signed_ident> for #signed_ident {
-                type Output = #signed_ident;
-                fn div(self, rhs: #signed_ident) -> Self::Output {
-                    let x = self.0 / rhs.0;
-                    debug_assert!((#signed_ident::MIN.0..#signed_ident::MAX.0).contains(&x));
-                    #signed_ident(x)
-                }
-            }
-
-            impl core::fmt::Display for #signed_ident {
-                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    write!(f,"{}",self.0)
-                }
-            }
-            impl core::fmt::Binary for #signed_ident {
-                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    core::fmt::Binary::fmt(&self.0, f)
-                }
-            }
-            impl core::fmt::LowerHex for #signed_ident {
-                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    core::fmt::LowerHex::fmt(&self.0, f)
-                }
-            }
-            impl core::fmt::UpperHex for #signed_ident {
-                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    core::fmt::UpperHex::fmt(&self.0, f)
-                }
-            }
-            impl core::fmt::Octal for #signed_ident {
-                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    core::fmt::Octal::fmt(&self.0, f)
-                }
-            }
-
-            impl core::ops::BitAnd<&#signed_ident> for &#signed_ident {
-                type Output = <#signed_ident as core::ops::BitAnd<#signed_ident>>::Output;
-
-                fn bitand(self, rhs: &#signed_ident) -> Self::Output {
-                    #signed_ident(self.0 & rhs.0)
-                }
-            }
-            impl core::ops::BitAnd<&#signed_ident> for #signed_ident {
-                type Output = <#signed_ident as core::ops::BitAnd<#signed_ident>>::Output;
-
-                fn bitand(self, rhs: &#signed_ident) -> Self::Output {
-                    #signed_ident(self.0 & rhs.0)
-                }
-            }
-            impl<'a> core::ops::BitAnd<#signed_ident> for &'a #signed_ident {
-                type Output = <#signed_ident as core::ops::BitAnd<#signed_ident>>::Output;
-
-                fn bitand(self, rhs: #signed_ident) -> Self::Output {
-                    #signed_ident(self.0 & rhs.0)
-                }
-            }
-            impl core::ops::BitAnd<#signed_ident> for #signed_ident {
-                type Output = Self;
-
-                fn bitand(self, rhs: Self) -> Self::Output {
-                    #signed_ident(self.0 & rhs.0)
-                }
-            }
-
-            impl core::ops::BitOr<&#signed_ident> for &#signed_ident {
-                type Output = <#signed_ident as core::ops::BitOr<#signed_ident>>::Output;
-
-                fn bitor(self, rhs: &#signed_ident) -> Self::Output {
-                    #signed_ident(self.0 | rhs.0)
-                }
-            }
-            impl core::ops::BitOr<&#signed_ident> for #signed_ident {
-                type Output = <#signed_ident as core::ops::BitOr<#signed_ident>>::Output;
-
-                fn bitor(self, rhs: &#signed_ident) -> Self::Output {
-                    #signed_ident(self.0 | rhs.0)
-                }
-            }
-            impl<'a> core::ops::BitOr<#signed_ident> for &'a #signed_ident {
-                type Output = <#signed_ident as core::ops::BitOr<#signed_ident>>::Output;
-
-                fn bitor(self, rhs: #signed_ident) -> Self::Output {
-                    #signed_ident(self.0 | rhs.0)
-                }
-            }
-            impl core::ops::BitOr<#signed_ident> for #signed_ident {
-                type Output = Self;
-
-                fn bitor(self, rhs: Self) -> Self::Output {
-                    #signed_ident(self.0 | rhs.0)
-                }
-            }
-
-            impl core::ops::BitXor<&#signed_ident> for &#signed_ident {
-                type Output = <#signed_ident as core::ops::BitXor<#signed_ident>>::Output;
-
-                fn bitxor(self, rhs: &#signed_ident) -> Self::Output {
-                    #signed_ident(self.0 ^ rhs.0)
-                }
-            }
-            impl core::ops::BitXor<&#signed_ident> for #signed_ident {
-                type Output = <#signed_ident as core::ops::BitXor<#signed_ident>>::Output;
-
-                fn bitxor(self, rhs: &#signed_ident) -> Self::Output {
-                    #signed_ident(self.0 ^ rhs.0)
-                }
-            }
-            impl<'a> core::ops::BitXor<#signed_ident> for &'a #signed_ident {
-                type Output = <#signed_ident as core::ops::BitXor<#signed_ident>>::Output;
-
-                fn bitxor(self, rhs: #signed_ident) -> Self::Output {
-                    #signed_ident(self.0 ^ rhs.0)
-                }
-            }
-            impl core::ops::BitXor<#signed_ident> for #signed_ident {
-                type Output = Self;
-
-                fn bitxor(self, rhs: Self) -> Self::Output {
-                    #signed_ident(self.0 ^ rhs.0)
-                }
-            }
-
-            impl core::ops::Neg for #signed_ident {
-                type Output = Self;
-                fn neg(self) -> Self::Output {
-                    assert_ne!(self,Self::MIN);
-                    #signed_ident(-self.0)
-                }
-            }
-
-            impl core::ops::Not for #signed_ident {
-                type Output = Self;
-
-                fn not(self) -> Self::Output {
-                    #signed_ident(self.0)
-                }
-            }
-            impl core::ops::Not for &#signed_ident {
-                type Output = <#signed_ident as core::ops::Not>::Output;
-
-                fn not(self) -> Self::Output {
-                    #signed_ident(self.0)
-                }
-            }
-
-            #signed_from_implementations
-
         }
-    }).collect::<proc_macro2::TokenStream>();
+    }
 
-    output.into()
+    /// Conversions both ways between self and the primitive at `path`, which is as wide as
+    /// `primitive`, each `From` when every value fits, otherwise `TryFrom`.
+    fn primitive_conversions(
+        self,
+        primitive: Self,
+        path: TokenStream,
+        cfg: TokenStream,
+    ) -> TokenStream {
+        let (ty, inner) = (self.ident(), self.inner().primitive());
+        let into_self = if primitive.fits_in(self) {
+            quote! {
+                #cfg
+                impl From<#path> for #ty {
+                    fn from(x: #path) -> Self {
+                        Self(x as #inner)
+                    }
+                }
+            }
+        } else {
+            quote! {
+                #cfg
+                impl TryFrom<#path> for #ty {
+                    type Error = TryFromIntError;
+                    fn try_from(x: #path) -> Result<Self, TryFromIntError> {
+                        match <#inner>::try_from(x) {
+                            Ok(x) => Self::try_new(x),
+                            Err(_) => Err(TryFromIntError),
+                        }
+                    }
+                }
+            }
+        };
+        let from_self = if self.fits_in(primitive) {
+            quote! {
+                #cfg
+                impl From<#ty> for #path {
+                    fn from(x: #ty) -> Self {
+                        x.0 as #path
+                    }
+                }
+            }
+        } else {
+            quote! {
+                #cfg
+                impl TryFrom<#ty> for #path {
+                    type Error = TryFromIntError;
+                    fn try_from(x: #ty) -> Result<Self, TryFromIntError> {
+                        <#path>::try_from(x.0).map_err(|_| TryFromIntError)
+                    }
+                }
+            }
+        };
+        quote! { #into_self #from_self }
+    }
 }
