@@ -21,9 +21,8 @@
 //! and combinations of types in `ux2`. This allows for more thorough compile time type checking.
 //!
 //! ```ignore
-//! use rand::Rng;
 //! let a = ux2::i4::try_from(3i8).unwrap();
-//! let b = ux2::i8::from(rand::thread_rng().gen::<core::primitive::i8>());
+//! let b = ux2::i8::from(rand::random::<core::primitive::i8>());
 //! let c: ux2::i9 = a + b;
 //! let d: ux2::i4 = c % a;
 //! let e: core::primitive::i8 = core::primitive::i8::from(d);
