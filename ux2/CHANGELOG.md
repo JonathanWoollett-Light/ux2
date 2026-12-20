@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.9.0](https://github.com/JonathanWoollett-Light/ux2/compare/ux2-v0.8.7...ux2-v0.9.0) - 2026-12-20
+
+### Added
+
+- make ux2 no_std without the std feature
+
+### Fixed
+
+- build the 16-, 32- and 64-bit benchmarks
+- [**breaking**] rewrite ux2-macros around one description of an integer type
+
+### Other
+
+- refresh the README's example, badges and compile times
+
 ## [0.8.7](https://github.com/JonathanWoollett-Light/ux2/compare/ux2-v0.8.6...ux2-v0.8.7) - 2026-12-20
 
 ### Fixed

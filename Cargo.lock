@@ -560,7 +560,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "ux2"
-version = "0.8.7"
+version = "0.9.0"
 dependencies = [
  "criterion",
  "rand",
@@ -571,7 +571,7 @@ dependencies = [
 
 [[package]]
 name = "ux2-macros"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "proc-macro2",
  "quote",
